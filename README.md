@@ -14,6 +14,10 @@ The current project is a **0.6.6 preview**. It was previously called Tronix; the
 
 ![Sonicove home screen from the 0.6.0 preview](docs/0.6.0/home.png)
 
+## Download
+
+Download preview APKs from [GitHub Releases](https://github.com/rustmkrimli15-hash/Sonicove/releases). Choose the latest Sonicove preview for the newest available build.
+
 ## Build and install
 
 Requirements: JDK 17, Android SDK platform `android-37.0`, build tools `37.0.0`, and the checked-in Gradle wrapper. Set `ANDROID_HOME` to your Android SDK directory.
