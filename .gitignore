@@ -1,0 +1,11 @@
+.gradle/
+.kotlin/
+**/build/
+local.properties
+*.jks
+*.keystore
+.idea/
+
+# Local builds and reference recordings
+outputs/
+Screen_Recording_*.mp4

@@ -1,0 +1,1067 @@
+package com.tronix.app.ui
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.*
+import androidx.core.os.bundleOf
+import androidx.datastore.preferences.core.*
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.datastore.preferences.preferencesDataStore
+import androidx.media3.common.Player
+import androidx.media3.common.util.Util
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
+import com.tronix.app.Tronix
+import com.tronix.app.data.*
+import com.tronix.app.service.Playback
+import com.tronix.app.service.item
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.map
+
+internal val Context.settings by preferencesDataStore("preferences")
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+fun TronixScreen(
+    app: Tronix,
+    player: MediaController?,
+    incoming: String,
+    openPlayerSignal: String = "",
+    sessionExtras: Bundle = Bundle.EMPTY,
+) {
+    val dao = app.db.library()
+    val librarySounds by remember(dao) { dao.sounds() }.collectAsState(emptyList())
+    var pendingDelete by rememberSaveable { mutableStateOf("") }
+    val sounds = remember(librarySounds, pendingDelete) { librarySounds.filterNot { it.id == pendingDelete } }
+    val playlists by remember(dao) { dao.playlists() }.collectAsState(emptyList())
+    val members by remember(dao) { dao.members() }.collectAsState(emptyList())
+    val history by remember(dao) { dao.history() }.collectAsState(emptyList())
+    val active by app.imports.active.collectAsState()
+    val scope = rememberCoroutineScope()
+    val prefs by remember {
+        app.settings.data.map { p ->
+            TronixPrefs(
+                drift = p[driftKey] ?: false,
+                displayName = p[nameKey].orEmpty(),
+                hidden = p[sectionsKey].orEmpty(),
+                fade = p[fadeKey] ?: 0,
+                sleepUntil = p[timerKey] ?: 0,
+                eq = p[eqKey].orEmpty(),
+                presets = p[presetsKey].orEmpty(),
+                amoled = p[amoledKey] ?: false,
+                dynamic = p[dynamicKey] ?: true,
+                reduceMotion = p[motionKey] ?: false,
+                glass = GlassIntensity.entries.find { it.name == p[glassKey] } ?: GlassIntensity.Balanced,
+                density = InterfaceDensity.entries.find { it.name == p[densityKey] } ?: InterfaceDensity.Comfortable,
+                accentTheme = AccentTheme.entries.find { it.name == p[accentThemeKey] } ?: AccentTheme.Lavender,
+                ambientGlow = p[ambientGlowKey] ?: true,
+                coverStyle = CoverStyle.entries.find { it.name == p[coverStyleKey] } ?: CoverStyle.Rounded,
+                skipSilence = p[skipSilenceKey] ?: false,
+                defaultSpeed = p[defaultSpeedKey] ?: 1f,
+                seekStepSeconds = p[seekStepKey] ?: 10,
+                showRemainingTime = p[remainingTimeKey] ?: true,
+                keepScreenOn = p[keepScreenOnKey] ?: false,
+                resumeLastPosition = p[resumePositionKey] ?: true,
+                defaultLibrarySort = p[defaultSortKey] ?: "Date added",
+                defaultLibraryGrid = p[defaultGridKey] ?: false,
+                showCodecBadge = p[showCodecBadgeKey] ?: true,
+                showFileSize = p[showFileSizeKey] ?: false,
+                confirmDelete = p[confirmDeleteKey] ?: true,
+            )
+        }
+    }.collectAsState(TronixPrefs())
+    val black = prefs.amoled
+    val dynamic = prefs.dynamic
+    val reduced = prefs.reduceMotion
+    val density = prefs.density
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var page by rememberSaveable { mutableStateOf("Home") }
+    DisposableEffect(prefs.keepScreenOn, page) {
+        val window = (context as? android.app.Activity)?.window
+        if (prefs.keepScreenOn && page == "Player") {
+            window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+    var previousEditor by rememberSaveable { mutableStateOf("Library") }
+    var previousImport by rememberSaveable { mutableStateOf("Home") }
+    var search by remember { mutableIntStateOf(0) }
+    var batchIds by remember { mutableStateOf(emptyList<String>()) }
+    val snackbar = remember { SnackbarHostState() }
+    var underPlayer by rememberSaveable { mutableStateOf("Home") }
+    var collapseToMini by remember { mutableStateOf(false) }
+    var collection by rememberSaveable { mutableStateOf("") }
+    var editor by rememberSaveable { mutableStateOf("") }
+    var selection by remember { mutableStateOf<Sound?>(null) }
+    var dialog by rememberSaveable { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var revision by remember { mutableIntStateOf(0) }
+    DisposableEffect(player) {
+        val listener =
+            object : Player.Listener {
+                override fun onEvents(player: Player, events: Player.Events) {
+                    revision++
+                }
+
+                override fun onPlayerError(e: androidx.media3.common.PlaybackException) {
+                    error = "Playback failed. ${e.errorCodeName}"
+                }
+            }
+        player?.addListener(listener)
+        onDispose { player?.removeListener(listener) }
+    }
+    val current =
+        remember(revision, player, sounds) {
+            sounds.find { it.id == player?.currentMediaItem?.mediaId }
+        }
+    val loopTotal = remember(sessionExtras, revision, player) {
+        val extras = if (sessionExtras.isEmpty) player?.sessionExtras ?: Bundle.EMPTY else sessionExtras
+        extras.getInt(Playback.EXTRA_LOOP_TOTAL, 0)
+    }
+    val loopRemaining = remember(sessionExtras, revision, player) {
+        val extras = if (sessionExtras.isEmpty) player?.sessionExtras ?: Bundle.EMPTY else sessionExtras
+        extras.getInt(Playback.EXTRA_LOOP_REMAINING, 0)
+    }
+    val artwork = rememberPlayerArtwork(current)
+    val motion = !reduced && (scope.coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) > 0f
+    val accent by androidx.compose.animation.animateColorAsState(
+        if (dynamic) artwork?.tint ?: prefs.accentTheme.color else prefs.accentTheme.color,
+        if (motion) androidx.compose.animation.core.tween(250) else androidx.compose.animation.core.snap(),
+        label = "Artwork accent",
+    )
+    val playing = remember(revision, player) { player != null && !Util.shouldShowPlayButton(player) }
+    fun play(sound: Sound, list: List<Sound> = sounds) {
+        if (player == null) {
+            error = "Playback service is connecting. Try again."
+            return
+        }
+        player.setMediaItems(
+            list.map { it.item(app) },
+            list.indexOfFirst { it.id == sound.id }.coerceAtLeast(0),
+            0,
+        )
+        player.prepare()
+        player.play()
+    }
+    fun toggle() {
+        val controller = player ?: return
+        if (controller.playWhenReady && controller.playbackState != Player.STATE_ENDED &&
+            controller.playbackState != Player.STATE_IDLE) {
+            controller.pause()
+        } else {
+            if (controller.playbackState == Player.STATE_ENDED) controller.seekToDefaultPosition()
+            if (controller.playbackState == Player.STATE_IDLE) controller.prepare()
+            controller.play()
+        }
+    }
+    val backOwner = LocalOnBackPressedDispatcherOwner.current
+    val backCallback = remember {
+        object : OnBackPressedCallback(page != "Home") {
+            var goBack: () -> Unit = {}
+            override fun handleOnBackPressed() = goBack()
+        }
+    }
+    fun show(destination: String, collapsing: Boolean = false) {
+        collapseToMini = collapsing
+        if (destination == "Editor") previousEditor = page
+        if (destination == "Import" && page != "Import") previousImport = page
+        page = destination
+        backCallback.isEnabled = destination != "Home"
+    }
+    fun openPlayer() {
+        if (page == "Player") return
+        underPlayer = page
+        show("Player")
+    }
+    fun back() {
+        when {
+            page == "Editor" -> show(previousEditor)
+            page == "Queue" -> {
+                if (underPlayer == "Queue") underPlayer = "Home"
+                show("Player")
+            }
+            page == "Player" -> show(underPlayer, collapsing = true)
+            page == "Import" -> show(previousImport)
+            page == "Playlists" && collection.isNotEmpty() -> collection = ""
+            else -> show("Home")
+        }
+    }
+    // Keep Back in sync with a tap even if the first frame of the new page has not drawn.
+    SideEffect { backCallback.goBack = ::back }
+    DisposableEffect(backOwner) {
+        backOwner?.onBackPressedDispatcher?.addCallback(backOwner, backCallback)
+        onDispose { backCallback.remove() }
+    }
+    var handled by rememberSaveable { mutableStateOf("") }
+    var handledOpenPlayer by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(openPlayerSignal, current) {
+        if (openPlayerSignal.isNotBlank() && handledOpenPlayer != openPlayerSignal && current != null) {
+            handledOpenPlayer = openPlayerSignal
+            openPlayer()
+        }
+    }
+    var notificationsGranted by remember {
+        mutableStateOf(
+            android.os.Build.VERSION.SDK_INT < 33 ||
+                app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val notificationPrompt =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            notificationsGranted = granted
+            if (!granted) error = "Import progress is available in Import history."
+        }
+    val artPicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val sound = selection
+            if (uri != null && sound != null)
+                scope.launch {
+                    try {
+                        val edited = com.tronix.app.media.customArt(app, sound, uri)
+                        if (player != null)
+                            for (i in 0 until player.mediaItemCount) if (
+                                player.getMediaItemAt(i).mediaId == edited.id
+                            )
+                                player.replaceMediaItem(i, edited.item(app))
+                    } catch (e: Exception) {
+                        error = e.message ?: "Could not set artwork."
+                    }
+                }
+        }
+    val picker =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { files
+            ->
+            files.forEach {
+                runCatching {
+                    app.contentResolver.takePersistableUriPermission(
+                        it,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+                app.imports.enqueue(it.toString())
+            }
+            if (files.isNotEmpty()) show("Import")
+        }
+    LaunchedEffect(incoming) {
+        if (incoming.isNotBlank() && handled != incoming) {
+            handled = incoming
+            show("Import")
+            if (incoming.startsWith("pick-")) picker.launch(arrayOf("audio/*", "video/*"))
+        }
+    }
+    val export =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.CreateDocument("application/octet-stream")
+        ) { uri ->
+            val sound = selection
+            if (uri != null && sound != null)
+                scope.launch {
+                    runCatching {
+                            withContext(Dispatchers.IO) {
+                                File(app.filesDir, sound.file).inputStream().use { i ->
+                                    requireNotNull(app.contentResolver.openOutputStream(uri, "wt"))
+                                        .use(i::copyTo)
+                                }
+                            }
+                        }
+                        .onFailure { error = "Could not write the export." }
+                }
+        }
+    val chosenCovers by remember { app.settings.data.map { it[stringSetPreferencesKey("playlistArtwork")].orEmpty() } }.collectAsState(emptySet())
+    suspend fun setCover(target: String, value: String?) {
+        val old = chosenCovers.find { it.startsWith("$target:") }?.substringAfter(":")
+        app.settings.edit { data ->
+            val key = stringSetPreferencesKey("playlistArtwork")
+            val rest = data[key].orEmpty().filterNot { it.startsWith("$target:") }.toSet()
+            data[key] = if (value == null) rest else rest + "$target:$value"
+        }
+        if (old != value && old?.startsWith("playlist-covers/") == true)
+            withContext(Dispatchers.IO) { File(app.filesDir, old).delete() }
+    }
+    var coverTarget by rememberSaveable { mutableStateOf("") }
+    val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val target = coverTarget
+        if (uri != null) scope.launch {
+            try { setCover(target, com.tronix.app.media.storeImage(app, uri, "playlist-covers")) }
+            catch (e: Exception) { error = "Could not save cover." }
+        }
+    }
+    val covers = remember(playlists, members, sounds, chosenCovers) {
+        val byId = sounds.associateBy { it.id }
+        playlists.associate { pl ->
+            val chosen = chosenCovers.find { it.startsWith(pl.id + ":") }?.substringAfter(":")
+            pl.id to (chosen?.takeIf { it.startsWith("playlist-covers/") }
+                ?: byId[chosen]?.art ?: members.firstOrNull { it.playlist == pl.id }?.let { byId[it.sound]?.art })
+        }
+    }
+    val smart = remember(sounds) {
+        mapOf("Most played" to sounds.filter { it.plays > 0 }.sortedByDescending { it.plays }.take(25),
+            "Never played" to sounds.filter { it.plays == 0 },
+            "Recently imported" to sounds.take(25))
+    }
+    LaunchedEffect(pendingDelete) {
+        if (pendingDelete.isBlank()) return@LaunchedEffect
+        val track = dao.get(pendingDelete) ?: return@LaunchedEffect
+        snackbar.currentSnackbarData?.dismiss()
+        if (snackbar.showSnackbar("Deleted " + track.title, "Undo", duration = SnackbarDuration.Long) != SnackbarResult.ActionPerformed) {
+            if (player != null) for (i in player.mediaItemCount - 1 downTo 0)
+                if (player.getMediaItemAt(i).mediaId == track.id) player.removeMediaItem(i)
+            dao.remove(track)
+            withContext(Dispatchers.IO) {
+                File(app.filesDir, track.file).delete()
+                track.art?.let { File(app.filesDir, it).delete() }
+            }
+        }
+        pendingDelete = ""
+    }
+    val bg = if (black) Color.Black else Obsidian
+    MaterialTheme(
+        colorScheme =
+            darkColorScheme(
+                primary = accent,
+                onPrimary = prefs.accentTheme.onColor,
+                surface = Panel,
+                background = bg,
+                onBackground = Color(0xFFF6F3FA),
+                onSurface = Color(0xFFF6F3FA),
+                secondaryContainer = Color(0xFF332D46),
+            )
+    ) {
+        Surface(
+            color = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            val basePage = if (page == "Player") underPlayer else page
+            PlayerChrome(
+                page, basePage, collapseToMini, current, artwork, player, playing, revision,
+                loopTotal, loopRemaining,
+                accent, bg, motion, prefs,
+                open = ::openPlayer,
+                close = ::back,
+                navigate = { destination ->
+                    show(destination)
+                    if (hasFloatingNavigation(destination)) collection = ""
+                },
+                search = {
+                    search++
+                    show("Library")
+                    collection = ""
+                },
+                toggle = ::toggle,
+                like = { current?.let { scope.launch { dao.like(it.id) } } },
+                edit = {
+                    current?.let {
+                        editor = it.id
+                        show("Editor")
+                    }
+                },
+                share = {
+                    current?.let { s ->
+                        scope.launch {
+                            try {
+                                app.startActivity(com.tronix.app.media.shareFile(app, s))
+                            } catch (e: Exception) {
+                                error = "Could not share file."
+                            }
+                        }
+                    }
+                },
+                onSetLoop = { count ->
+                    player?.sendCustomCommand(
+                        SessionCommand(Playback.COMMAND_SET_LOOP, Bundle.EMPTY),
+                        bundleOf(Playback.ARG_LOOP_COUNT to count),
+                    )
+                },
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (basePage in listOf("Import", "Queue", "Editor"))
+                        Action(Icons.AutoMirrored.Rounded.ArrowBack, "Back") { back() }
+                    Label(if (basePage == "Home") "SONICOVE  /  SOUND LIBRARY" else "SONICOVE")
+                    Spacer(Modifier.weight(1f))
+                    if (!notificationsGranted && android.os.Build.VERSION.SDK_INT >= 33) {
+                        Action(Icons.Rounded.NotificationsNone, "Enable notifications") {
+                            notificationPrompt.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                    if (basePage != "Import")
+                        Action(Icons.Rounded.AddCircleOutline, "Import sounds") { show("Import") }
+                }
+                AnimatedContent(
+                    targetState = basePage,
+                    modifier = Modifier.weight(1f),
+                    transitionSpec = {
+                        if (motion) {
+                            fadeIn(tween(140, easing = FastOutSlowInEasing))
+                                .togetherWith(fadeOut(tween(90, easing = FastOutSlowInEasing)))
+                        } else {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        }
+                    },
+                    label = "Page transition",
+                ) { activePage ->
+                    Box(
+                        Modifier.fillMaxSize().then(
+                            if (activePage != basePage) Modifier.clearAndSetSemantics {} else Modifier
+                        )
+                    ) {
+                        when (activePage) {
+                        "Import" ->
+                            ImportPage(
+                                history,
+                                active,
+                                sounds,
+                                { app.imports.enqueue(it) },
+                                { picker.launch(arrayOf("audio/*", "video/*")) },
+                                { app.imports.cancel(it) },
+                                { id ->
+                                    sounds
+                                        .find { it.id == id }
+                                        ?.let { play(it) }
+                                },
+                                { app.imports.enqueue(it, true) },
+                                { sound ->
+                                    selection = sound
+                                    dialog = "Actions"
+                                },
+                            )
+                        "Editor" ->
+                            sounds.find { it.id == editor }?.let { EditorPage(app, it, player, page == "Editor") }
+                        "Queue" ->
+                            Column(Modifier.padding(horizontal = 20.dp)) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 10.dp),
+                                    verticalAlignment = Alignment.Bottom,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Label("UP NEXT")
+                                        Text(
+                                            "Your Queue",
+                                            fontSize = 32.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = (-1).sp,
+                                            fontFamily = TronixHeadlineFont,
+                                        )
+                                    }
+                                    TextButton(onClick = {
+                                        selection = null
+                                        batchIds = (0 until (player?.mediaItemCount ?: 0)).map { player!!.getMediaItemAt(it).mediaId }
+                                        dialog = "Add to playlist"
+                                    }) { Text("Save") }
+                                    TextButton(onClick = { player?.clearMediaItems() }) {
+                                        Text("Clear All", color = Muted)
+                                    }
+                                }
+                                val queue =
+                                    remember(player, revision) {
+                                        (0 until (player?.mediaItemCount ?: 0)).map {
+                                            player!!.getMediaItemAt(it)
+                                        }
+                                    }
+                                val currentIndex = player?.currentMediaItemIndex ?: -1
+                                if (queue.isEmpty()) {
+                                    GlassCard(Modifier.fillMaxWidth(), radius = 22.dp) {
+                                        Text(
+                                            "Your queue is empty. Tap any sound to start listening.",
+                                            color = Muted,
+                                            modifier = Modifier.padding(18.dp),
+                                        )
+                                    }
+                                } else {
+                                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        itemsIndexed(queue) { i, m ->
+                                            if (i == currentIndex) Label("Now playing")
+                                            if (i == currentIndex + 1) Label("Up next")
+                                            if (i == 0 && currentIndex > 0) Label("Played")
+                                            val isActive = i == currentIndex
+                                            val matching = sounds.find { it.id == m.mediaId }
+                                            GlassCard(
+                                                modifier = Modifier.fillMaxWidth().clickable {
+                                                    player?.seekToDefaultPosition(i)
+                                                    player?.play()
+                                                },
+                                                radius = 20.dp,
+                                                accent = accent,
+                                                highlighted = isActive,
+                                            ) {
+                                                Row(
+                                                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    if (!isActive) {
+                                                        Icon(
+                                                            Icons.Rounded.DragIndicator,
+                                                            null,
+                                                            tint = Muted.copy(alpha = .55f),
+                                                            modifier = Modifier.size(32.dp, 48.dp).pointerInput(i, queue) {
+                                                                var distance = 0f
+                                                                detectVerticalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
+                                                                    val to = (i + Math.round(distance / 76.dp.toPx())).coerceIn(0, queue.lastIndex)
+                                                                    if (to != i) player?.moveMediaItem(i, to)
+                                                                }) { change, dy -> change.consume(); distance += dy }
+                                                            },
+                                                        )
+                                                    }
+                                                    Cover(
+                                                        matching,
+                                                        Modifier.size(if (isActive) 50.dp else 44.dp),
+                                                        radius = prefs.coverStyle.rowRadius,
+                                                    )
+                                                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                                        Text(
+                                                            m.mediaMetadata.title?.toString().orEmpty(),
+                                                            maxLines = 1,
+                                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                                            color = if (isActive) Color.White else Color.White.copy(alpha = .92f),
+                                                        )
+                                                        Text(
+                                                            matching?.artist?.ifBlank { matching.source }
+                                                                ?: m.mediaMetadata.artist?.toString().orEmpty(),
+                                                            color = Muted,
+                                                            fontSize = 12.sp,
+                                                            maxLines = 1,
+                                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                    if (isActive) {
+                                                        Surface(
+                                                            onClick = ::toggle,
+                                                            shape = androidx.compose.foundation.shape.CircleShape,
+                                                            color = accent,
+                                                            contentColor = prefs.accentTheme.onColor,
+                                                            modifier = Modifier.size(38.dp),
+                                                        ) {
+                                                            Box(contentAlignment = Alignment.Center) {
+                                                                Icon(
+                                                                    if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                                    if (playing) "Pause" else "Play",
+                                                                    Modifier.size(20.dp),
+                                                                )
+                                                            }
+                                                        }
+                                                    } else {
+                                                        Action(Icons.Rounded.KeyboardArrowUp, "Move up", i > 0) {
+                                                            player?.moveMediaItem(i, i - 1)
+                                                        }
+                                                        Action(Icons.Rounded.KeyboardArrowDown, "Move down", i < queue.lastIndex) {
+                                                            player?.moveMediaItem(i, i + 1)
+                                                        }
+                                                        Action(Icons.Rounded.Close, "Remove from queue") {
+                                                            player?.removeMediaItem(i)
+                                                            scope.launch {
+                                                                if (snackbar.showSnackbar("Removed from queue", "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed && player != null && matching != null)
+                                                                    player.addMediaItem(i.coerceAtMost(player.mediaItemCount), matching.item(app))
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        "Settings" ->
+                            SettingsPage(
+                                app = app,
+                                prefs = prefs,
+                                accent = accent,
+                                sounds = sounds,
+                                player = player,
+                                visible = page == "Settings",
+                                motion = motion,
+                                openImports = { show("Import") },
+                                onRequestNotifications = {
+                                    notificationPrompt.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                },
+                                onSetSkipSilence = { enabled ->
+                                    player?.sendCustomCommand(
+                                        SessionCommand(Playback.COMMAND_SET_SKIP_SILENCE, Bundle.EMPTY),
+                                        bundleOf(Playback.ARG_ENABLED to enabled),
+                                    )
+                                },
+                                onSetResumePosition = { enabled ->
+                                    player?.sendCustomCommand(
+                                        SessionCommand(Playback.COMMAND_SET_RESUME_POSITION, Bundle.EMPTY),
+                                        bundleOf(Playback.ARG_ENABLED to enabled),
+                                    )
+                                },
+                            )
+                        "Playlists" -> {
+                            val pl = playlists.find { it.id == collection }
+                            val group =
+                                if (collection == "liked") sounds.filter { it.liked }
+                                else if (collection in smart) smart.getValue(collection)
+                                else
+                                    members
+                                        .filter { it.playlist == collection }
+                                        .mapNotNull { m -> sounds.find { it.id == m.sound } }
+                            LazyColumn(
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)
+                            ) {
+                                item {
+                                    Title(
+                                        pl?.name
+                                            ?: if (collection == "liked") "Liked Sounds"
+                                            else if (collection in smart) collection else "Playlists"
+                                    )
+                                }
+                                if (collection.isEmpty()) {
+                                    item {
+                                        TextButton(onClick = { dialog = "New playlist" }) {
+                                            Text("＋  Create playlist")
+                                        }
+                                    }
+                                    item {
+                                        CollectionRow(
+                                            "Liked Sounds",
+                                            sounds.count { it.liked },
+                                            true,
+                                        ) {
+                                            collection = "liked"
+                                        }
+                                    }
+                                    items(smart.keys.toList()) { name ->
+                                        CollectionRow(name, smart.getValue(name).size, false) { collection = name }
+                                    }
+                                    items(playlists, key = { it.id }) { p ->
+                                        CollectionRow(
+                                            p.name,
+                                            members.count { it.playlist == p.id },
+                                            false, covers[p.id],
+                                        ) {
+                                            collection = p.id
+                                        }
+                                    }
+                                } else {
+                                    if (pl != null) item {
+                                        Button(
+                                            onClick = { dialog = "Add sounds" },
+                                            modifier = Modifier.heightIn(min = 48.dp),
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null)
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Add sounds")
+                                        }
+                                    }
+                                    item {
+                                        FlowRow {
+                                            TextButton(onClick = { collection = "" }) {
+                                                Text("All playlists")
+                                            }
+                                            if (pl != null) {
+                                                TextButton(onClick = { dialog = "Choose cover" }) { Text("Cover") }
+                                                TextButton(
+                                                    onClick = { dialog = "Rename playlist" }
+                                                ) {
+                                                    Text("Rename")
+                                                }
+                                                TextButton(
+                                                    onClick = { dialog = "Delete playlist" }
+                                                ) {
+                                                    Text("Delete")
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (group.isNotEmpty())
+                                        item {
+                                            Row(
+                                                Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Button(
+                                                    onClick = {
+                                                        player?.shuffleModeEnabled = false
+                                                        play(group.first(), group)
+                                                    },
+                                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                                    modifier = Modifier.weight(1f).height(46.dp),
+                                                ) {
+                                                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("Play all")
+                                                }
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        player?.shuffleModeEnabled = true
+                                                        play(group.random(), group)
+                                                    },
+                                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                                    modifier = Modifier.weight(1f).height(46.dp),
+                                                ) {
+                                                    Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("Shuffle")
+                                                }
+                                            }
+                                        }
+                                    if (group.isEmpty())
+                                        item {
+                                            Text("Add sounds from your library.", color = Muted)
+                                        }
+                                    items(group, key = { it.id }) { s ->
+                                        SoundRow(
+                                            s,
+                                            { play(s, group) },
+                                            {
+                                                selection = s
+                                                dialog = "Actions"
+                                            },
+                                            density,
+                                            current = s.id == current?.id,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        "Library" ->
+                            LibraryPage(
+                                prefs,
+                                sounds,
+                                current?.id,
+                                { s, l -> play(s, l) },
+                                { batch -> player?.addMediaItems(batch.map { it.item(app) }) },
+                                { batchIds = it; selection = null; dialog = "Add to playlist" },
+                                search, { search = 0 },
+                                {
+                                    selection = it
+                                    dialog = "Actions"
+                                },
+                            )
+                        else ->
+                            Home(
+                                prefs,
+                                sounds,
+                                playlists,
+                                covers,
+                                { if (!playing) toggle(); openPlayer() },
+                                current?.id,
+                                { show("Import") },
+                                { show("Library") },
+                                { play(it) },
+                                {
+                                    selection = it
+                                    dialog = "Actions"
+                                },
+                                {
+                                    collection = it
+                                    show("Playlists")
+                                },
+                            )
+                    }
+                    }
+                }
+            }
+        }
+        SnackbarHost(snackbar, Modifier.safeDrawingPadding().padding(top = 8.dp))
+        if (dialog == "Actions")
+            selection?.let { s ->
+                SoundActionsSheet(
+                    sound = s,
+                    inPlaylist = page == "Playlists" && playlists.any { it.id == collection },
+                    onDismiss = { dialog = "" },
+                ) { action ->
+                    dialog = ""
+                    batchIds = emptyList()
+                    when (action) {
+                        "Play" -> play(s)
+                        "Play next" ->
+                            player?.addMediaItem(
+                                ((player.currentMediaItemIndex + 1)
+                                    .coerceIn(0, player.mediaItemCount)),
+                                s.item(app),
+                            )
+                        "Add to queue" -> player?.addMediaItem(s.item(app))
+                        "Like",
+                        "Unlike" -> scope.launch { dao.like(s.id) }
+                        "Sound editor" -> {
+                            editor = s.id
+                            show("Editor")
+                        }
+                        "Choose artwork" ->
+                            artPicker.launch(arrayOf("image/*"))
+                        "Share file" ->
+                            scope.launch {
+                                try {
+                                    app.startActivity(
+                                        com.tronix.app.media.shareFile(
+                                            app,
+                                            s,
+                                        )
+                                    )
+                                } catch (e: Exception) {
+                                    error = "Could not share file."
+                                }
+                            }
+                        "Export file" ->
+                            export.launch(
+                                s.title.replace('/', '_') +
+                                    "." +
+                                    File(s.file).extension
+                            )
+                        "Open source" ->
+                            runCatching {
+                                    app.startActivity(
+                                        Intent(
+                                                Intent.ACTION_VIEW,
+                                                Uri.parse(s.url),
+                                            )
+                                            .addFlags(
+                                                Intent
+                                                    .FLAG_ACTIVITY_NEW_TASK
+                                            )
+                                    )
+                                }
+                                .onFailure {
+                                    error = "No browser available."
+                                }
+                        "Move earlier",
+                        "Move later" ->
+                            scope.launch {
+                                val ordered =
+                                    members
+                                        .filter {
+                                            it.playlist == collection
+                                        }
+                                        .toMutableList()
+                                val index = ordered.indexOfFirst {
+                                    it.sound == s.id
+                                }
+                                val target =
+                                    index +
+                                        if (action == "Move earlier") -1
+                                        else 1
+                                if (
+                                    index >= 0 && target in ordered.indices
+                                ) {
+                                    ordered.add(
+                                        target,
+                                        ordered.removeAt(index),
+                                    )
+                                    dao.reorder(
+                                        ordered.mapIndexed { position, m ->
+                                            m.copy(
+                                                position = position.toLong()
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        "Remove from playlist" ->
+                            scope.launch {
+                                dao.remove(Member(collection, s.id))
+                            }
+                        "Delete sound" -> {
+                            if (prefs.confirmDelete) {
+                                dialog = action
+                            } else {
+                                pendingDelete = s.id
+                            }
+                        }
+                        else -> dialog = action
+                    }
+                }
+            }
+        if (dialog == "Add sounds") {
+            val target = playlists.find { it.id == collection }
+            if (target != null) {
+                AddSoundsSheet(
+                    target.name, sounds,
+                    members.filter { it.playlist == target.id }.map { it.sound }.toSet(),
+                    onDismiss = { dialog = "" },
+                    onAdd = { ids ->
+                        dialog = ""
+                        scope.launch { dao.appendToPlaylist(target.id, ids) }
+                    },
+                )
+            }
+        }
+        if (
+            dialog in
+                listOf(
+                    "New playlist",
+                    "Rename playlist",
+                    "Edit metadata",
+                    "Add to playlist",
+                    "Delete sound",
+                    "Delete playlist",
+                )
+        ) {
+            val s = selection
+            val pl = playlists.find { it.id == collection }
+            var name by
+                remember(dialog) {
+                    mutableStateOf(
+                        when (dialog) {
+                            "Edit metadata" -> s?.title.orEmpty()
+                            "Rename playlist" -> pl?.name.orEmpty()
+                            else -> ""
+                        }
+                    )
+                }
+            var artist by remember(dialog) { mutableStateOf(s?.artist.orEmpty()) }
+            var album by remember(dialog) { mutableStateOf(s?.album.orEmpty()) }
+            var description by remember(dialog) { mutableStateOf(s?.description.orEmpty()) }
+            var tags by remember(dialog) { mutableStateOf(s?.tags.orEmpty()) }
+            AlertDialog(
+                onDismissRequest = { dialog = "" },
+                title = { Text(dialog) },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        when (dialog) {
+                            "Delete sound" ->
+                                Text("Delete “${s?.title}” from Sonicove and its playlists?")
+                            "Delete playlist" ->
+                                Text("Delete “${pl?.name}”? Its sounds will stay in your library.")
+                            "Choose cover" -> {
+                                TextButton(onClick = {
+                                    coverTarget = collection
+                                    dialog = ""
+                                    coverPicker.launch(arrayOf("image/*"))
+                                }) { Text("Choose image from device") }
+                                sounds.filter { it.art != null }.forEach { track ->
+                                    TextButton(onClick = {
+                                        val target = collection
+                                        scope.launch { setCover(target, track.id) }
+                                        dialog = ""
+                                    }) { Cover(track, Modifier.size(38.dp)); Text(track.title) }
+                                }
+
+                            }
+                            "Add to playlist" -> {
+                                playlists.forEach { list ->
+                                    TextButton(
+                                        onClick = {
+                                            val ids = s?.let { listOf(it.id) } ?: batchIds
+                                            scope.launch { dao.appendToPlaylist(list.id, ids) }
+                                            dialog = ""
+                                        }
+                                    ) {
+                                        Text(list.name)
+                                    }
+                                }
+                                OutlinedTextField(
+                                    name,
+                                    { name = it },
+                                    label = { Text("New playlist name") },
+                                )
+                            }
+                            else ->
+                                OutlinedTextField(
+                                    name,
+                                    { name = it },
+                                    label = {
+                                        Text(if (dialog == "Edit metadata") "Title" else "Name")
+                                    },
+                                )
+                        }
+                        if (dialog == "Edit metadata") {
+                            OutlinedTextField(artist, { artist = it }, label = { Text("Artist") })
+                            OutlinedTextField(album, { album = it }, label = { Text("Album") })
+                            OutlinedTextField(
+                                description,
+                                { description = it },
+                                label = { Text("Description") },
+                            )
+                            OutlinedTextField(tags, { tags = it }, label = { Text("Tags") })
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = name.isNotBlank() || dialog.startsWith("Delete"),
+                        onClick = {
+                            val action = dialog
+                            dialog = ""
+                            scope.launch {
+                                when (action) {
+                                    "New playlist",
+                                    "Add to playlist" -> {
+                                        val list =
+                                            Playlist(UUID.randomUUID().toString(), name.trim())
+                                        dao.add(list)
+                                        if (action == "Add to playlist")
+                                            dao.appendToPlaylist(list.id, s?.let { listOf(it.id) } ?: batchIds)
+                                    }
+                                    "Rename playlist" ->
+                                        pl?.let { dao.update(it.copy(name = name.trim())) }
+                                    "Delete playlist" -> {
+                                        pl?.let { dao.remove(it); setCover(it.id, null) }
+                                        collection = ""
+                                    }
+                                    "Delete sound" -> s?.let { pendingDelete = it.id }
+                                    "Edit metadata" ->
+                                        s?.let {
+                                            dao.describe(
+                                                it.id,
+                                                name.trim(),
+                                                artist,
+                                                album,
+                                                description,
+                                                tags,
+                                            )
+                                            val updated = dao.get(it.id)
+                                            if (player != null && updated != null)
+                                                for (i in 0 until player.mediaItemCount) if (
+                                                    player.getMediaItemAt(i).mediaId == it.id
+                                                )
+                                                    player.replaceMediaItem(i, updated.item(app))
+                                        }
+                                }
+                            }
+                        },
+                    ) {
+                        Text(if (dialog.startsWith("Delete")) "Delete" else "Save")
+                    }
+                },
+                dismissButton = { TextButton(onClick = { dialog = "" }) { Text("Cancel") } },
+            )
+        }
+        if (error.isNotBlank())
+            AlertDialog(
+                onDismissRequest = { error = "" },
+                text = { Text(error) },
+                confirmButton = { TextButton(onClick = { error = "" }) { Text("Close") } },
+            )
+    }
+}

@@ -1,0 +1,739 @@
+package com.tronix.app
+
+import android.animation.ValueAnimator
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.Log
+import android.view.FrameMetrics
+import android.view.Window
+import android.os.SystemClock
+import android.view.InputDevice
+import android.os.ParcelFileDescriptor
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import com.tronix.app.data.Playlist
+import com.tronix.app.data.Sound
+import com.tronix.app.media.Audio
+import com.tronix.app.service.Playback
+import com.tronix.app.service.item
+import com.tronix.app.ui.densityKey
+import com.tronix.app.ui.glassKey
+import com.tronix.app.ui.settings
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class PlayerChromeTest {
+    private val inst = InstrumentationRegistry.getInstrumentation()
+    private val app = inst.targetContext.applicationContext as Tronix
+    private val automation get() = inst.uiAutomation
+    private val density get() = app.resources.displayMetrics.density
+
+    @Test
+    fun playerGesturesKeepTheSessionAndEditorBackRestoresIt() = runBlocking {
+        val sounds = listOf(
+            fixture("Bright cover", Color.rgb(255, 232, 185)),
+            fixture("Dark cover", Color.rgb(22, 18, 60)),
+            fixture("Missing cover", null),
+        )
+        val reduceMotion = booleanPreferencesKey("reduceMotion")
+        val amoled = booleanPreferencesKey("amoled")
+        val preferences = app.settings.data.first()
+        app.settings.edit {
+            it[reduceMotion] = false
+            it[amoled] = false
+        }
+        val activity = inst.startActivitySync(
+            Intent(app, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        )
+        val player = withContext(Dispatchers.Main) {
+            MediaController.Builder(app, SessionToken(app, ComponentName(app, Playback::class.java)))
+                .buildAsync()
+        }.get(15, TimeUnit.SECONDS)
+        try {
+            withContext(Dispatchers.Main) {
+                player.setMediaItems(sounds.map { it.item(app) })
+                player.shuffleModeEnabled = true
+                player.repeatMode = Player.REPEAT_MODE_ALL
+                player.prepare()
+                player.play()
+            }
+            await("playing") { onMain { player.isPlaying && player.currentPosition > 100 } }
+            val before = onMain { player.currentPosition }
+            var transportEvents = 0
+            val listener = object : Player.Listener {
+                override fun onEvents(player: Player, events: Player.Events) {
+                    if (events.containsAny(
+                            Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
+                            Player.EVENT_TIMELINE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+                            Player.EVENT_REPEAT_MODE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION,
+                        )
+                    ) {
+                        android.util.Log.i("TronixInteraction", "transport change at ${player.currentPosition} ms, index ${player.currentMediaItemIndex}")
+                        transportEvents++
+                    }
+                }
+            }
+            onMain { player.addListener(listener) }
+
+            profileFrames(activity, "player") {
+                tap(node("Open Now Playing"))
+                node("NOW PLAYING")
+                back() // Interrupt expansion before it settles.
+                tap(node("Open Now Playing"))
+                node("NOW PLAYING")
+                node("Playback position")
+                SystemClock.sleep(400)
+                val header = node("NOW PLAYING")
+
+                // A system-canceled gesture beyond the commit threshold must spring back.
+                val x = header.exactCenterX()
+                val y = header.exactCenterY()
+                val down = pointer(MotionEvent.ACTION_DOWN, x, y)
+                pointer(MotionEvent.ACTION_MOVE, x, y + 15 * density, down)
+                pointer(MotionEvent.ACTION_MOVE, x, y + 140 * density, down)
+                if (ValueAnimator.areAnimatorsEnabled()) {
+                    await("header follows the drag") {
+                        (bounds("NOW PLAYING")?.exactCenterY() ?: y) > y + 60 * density
+                    }
+                } else {
+                    SystemClock.sleep(170)
+                    assertEquals(y, node("NOW PLAYING").exactCenterY(), density * 3)
+                }
+                pointer(MotionEvent.ACTION_CANCEL, x, y + 140 * density, down)
+                await("canceled drag settles back") {
+                    (bounds("NOW PLAYING")?.exactCenterY() ?: Float.MAX_VALUE) < y + 6 * density
+                }
+
+                drag(node("NOW PLAYING"), 45 * density)
+                await("short drag settles back") {
+                    (bounds("NOW PLAYING")?.exactCenterY() ?: Float.MAX_VALUE) < y + 6 * density
+                }
+                clickAction("Collapse Now Playing")
+                tap(node("Open Now Playing"))
+                await("player ready for swipe") {
+                    (bounds("NOW PLAYING")?.exactCenterY() ?: Float.MAX_VALUE) < y + 6 * density
+                }
+                drag(node("NOW PLAYING"), 145 * density)
+                node("Open Now Playing")
+            }
+            onMain {
+                player.removeListener(listener)
+                assertEquals(0, transportEvents)
+                assertTrue(player.isPlaying)
+                assertTrue(player.currentPosition > before)
+                assertTransport(player, sounds, 0, true)
+            }
+
+            // Replace artwork while the spring is still opening, including a missing image.
+            tap(node("Open Now Playing"))
+            node("NOW PLAYING")
+            onMain { player.seekTo(1, 1200) }
+            node("Dark cover")
+            saveScreenshot("dark")
+            onMain {
+                player.seekTo(2, 4000)
+                player.pause()
+            }
+            node("Missing cover")
+            await("paused at requested position") {
+                onMain { !player.playWhenReady && player.currentPosition in 3900..4250 }
+            }
+
+            val slider = node("Playback position")
+            val sliderY = slider.exactCenterY()
+            val startX = slider.left + slider.width() * .12f
+            val endX = slider.left + slider.width() * .73f
+            val scrubDown = pointer(MotionEvent.ACTION_DOWN, startX, sliderY)
+            for (step in 1..14) {
+                SystemClock.sleep(21)
+                val xAtStep = startX + (endX - startX) * step / 14
+                pointer(MotionEvent.ACTION_MOVE, xAtStep, sliderY, scrubDown)
+            }
+            SystemClock.sleep(40)
+            pointer(MotionEvent.ACTION_MOVE, endX, sliderY, scrubDown)
+            await("scrubber under the held finger") {
+                (accessibilityNode("Playback position")?.rangeInfo?.current ?: 0f) in 29_000f..37_000f
+            }
+            assertTrue(onMain { player.currentPosition in 3900..4250 })
+            pointer(MotionEvent.ACTION_UP, endX, sliderY, scrubDown)
+            await("seek applied on release") { onMain { player.currentPosition in 29_000..37_000 } }
+
+            tap(node("Edit sound"))
+            node("Preview selection")
+            setText("Start (ms)", "500")
+            setText("End (ms)", "1900")
+            clickAction("Loop A–B")
+            await("loop preview running") {
+                onMain {
+                    player.currentMediaItem?.mediaId == "preview-" + sounds[2].id &&
+                        player.isPlaying && player.repeatMode == Player.REPEAT_MODE_ONE
+                }
+            }
+            var previewPeak = 0L
+            await("A–B loop crosses its clipped end") {
+                onMain {
+                    val position = player.currentPosition
+                    val wrapped = previewPeak >= 900 && position + 450 < previewPeak
+                    previewPeak = maxOf(previewPeak, position)
+                    wrapped && player.currentMediaItem?.mediaId == "preview-" + sounds[2].id
+                }
+            }
+            back()
+            node("NOW PLAYING")
+            clickAction("Collapse Now Playing")
+            node("Open Now Playing")
+            await("original queue restored after editor exit") {
+                onMain {
+                    player.currentMediaItem?.mediaId == sounds[2].id &&
+                        player.currentPosition in 29_000..37_000 && !player.playWhenReady
+                }
+            }
+            onMain { assertTransport(player, sounds, 2, false) }
+
+            app.settings.edit {
+                it[reduceMotion] = true
+                it[amoled] = true
+            }
+            onMain { player.seekTo(0, 4000) }
+            tap(node("Open Now Playing"))
+            node("Bright cover")
+            saveScreenshot("bright-amoled")
+            val still = node("NOW PLAYING")
+            val stillX = still.exactCenterX()
+            val stillY = still.exactCenterY()
+            val reducedDown = pointer(MotionEvent.ACTION_DOWN, stillX, stillY)
+            pointer(MotionEvent.ACTION_MOVE, stillX, stillY + 18 * density, reducedDown)
+            pointer(MotionEvent.ACTION_MOVE, stillX, stillY + 145 * density, reducedDown)
+            SystemClock.sleep(170)
+            assertEquals(stillY, node("NOW PLAYING").exactCenterY(), density * 3)
+            pointer(MotionEvent.ACTION_UP, stillX, stillY + 145 * density, reducedDown)
+            node("Open Now Playing")
+            saveScreenshot("floating")
+            clickAction("Settings")
+            clickAction("Appearance")
+            node("Home display name")
+            val display = activity.resources.displayMetrics
+            drag(Rect(60, display.heightPixels/2, 61, display.heightPixels/2+1), -display.heightPixels * .18f)
+            node("Reduce motion")
+            onMain { assertTransport(player, sounds, 0, false) }
+        } finally {
+            onMain {
+                player.clearMediaItems()
+                player.release()
+                activity.finish()
+            }
+            app.settings.edit {
+                preferences[reduceMotion]?.let { old -> it[reduceMotion] = old } ?: it.remove(reduceMotion)
+                preferences[amoled]?.let { old -> it[amoled] = old } ?: it.remove(amoled)
+            }
+            for (sound in sounds) {
+                app.db.library().remove(sound)
+                File(app.filesDir, sound.file).delete()
+                sound.art?.let { File(app.filesDir, it).delete() }
+            }
+        }
+    }
+
+    @Test
+    fun selectingSoundsKeepsContextAndPlaylistPickerAppendsInOrder() = runBlocking {
+        val prefix = "Revision ${UUID.randomUUID().toString().take(5)}"
+        val alpha = fixture("$prefix Alpha", Color.CYAN)
+        val beta = fixture("$prefix Beta", Color.BLUE)
+        val gamma = fixture("$prefix Gamma", null)
+        val dao = app.db.library()
+        val mix = Playlist(UUID.randomUUID().toString(), "$prefix mix")
+        dao.add(mix)
+        val preferences = app.settings.data.first()
+        val activity = inst.startActivitySync(
+            Intent(app, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        )
+        val player = withContext(Dispatchers.Main) {
+            MediaController.Builder(app, SessionToken(app, ComponentName(app, Playback::class.java)))
+                .buildAsync()
+        }.get(15, TimeUnit.SECONDS)
+        try {
+            clickAction(gamma.title)
+            await("Home plays the tapped sound") { onMain { player.currentMediaItem?.mediaId == gamma.id } }
+            node("Home")
+            node("Open Now Playing")
+            assertNull(bounds("NOW PLAYING"))
+
+            clickAction("Library")
+            node("Search sounds")
+            if (profiling) {
+                val metrics = activity.resources.displayMetrics
+                val x = metrics.widthPixels / 2
+                val lower = (metrics.heightPixels * .70f).toInt()
+                val upper = (metrics.heightPixels * .36f).toInt()
+                profileFrames(activity, "library") {
+                    repeat(4) {
+                        drag(Rect(x, lower, x + 1, lower + 1), (upper - lower).toFloat())
+                        SystemClock.sleep(220)
+                        drag(Rect(x, upper, x + 1, upper + 1), (lower - upper).toFloat())
+                        SystemClock.sleep(220)
+                    }
+                }
+            }
+            clickAction(beta.title)
+            await("Library plays the tapped sound") { onMain { player.currentMediaItem?.mediaId == beta.id } }
+            node("Search sounds")
+            clickAction("Open Now Playing")
+            node("NOW PLAYING")
+            for ((choice, expected) in listOf("Infinite" to "Loop · ∞", "All" to "Loop · All", "Off" to "Loop")) {
+                await("loop dock") { listOf("Loop", "Loop · ∞", "Loop · All").any { bounds(it) != null } }
+                clickAction(listOf("Loop", "Loop · ∞", "Loop · All").first { bounds(it) != null })
+                clickAction(choice)
+                node(expected)
+            }
+            val loopButton = listOf("Loop", "Loop · ∞", "Loop · All").first { bounds(it) != null }
+            clickAction(loopButton)
+            for (option in listOf("Off", "Infinite", "1 time", "2 times", "5 times", "10 times", "25 times", "All")) {
+                node(option)
+            }
+            clickAction("2 times")
+            node("Loop · 2/2×")
+            clickAction("Loop · 2/2×")
+            clickAction("Off")
+            node("Loop")
+            clickAction("Collapse Now Playing")
+            node("Search sounds")
+
+            clickAction("Playlists")
+            clickAction(mix.name)
+            clickAction("Add sounds")
+            setText("Search library sounds", prefix)
+            clickAction(gamma.title)
+            clickAction(beta.title)
+            clickAction("Add selected (2)")
+            withTimeoutForPlaylist(mix.id, listOf(beta.id, gamma.id))
+            clickAction("Add sounds")
+            setText("Search library sounds", prefix)
+            node("Already in playlist")
+            clickAction(alpha.title)
+            clickAction("Add selected (1)")
+            withTimeoutForPlaylist(mix.id, listOf(beta.id, gamma.id, alpha.id))
+
+            clickAction(gamma.title)
+            await("playlist plays the selected item") {
+                onMain {
+                    player.currentMediaItem?.mediaId == gamma.id &&
+                        (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId } ==
+                        listOf(beta.id, gamma.id, alpha.id)
+                }
+            }
+            node(mix.name)
+            clickAction("Open Now Playing")
+            node("NOW PLAYING")
+            back()
+            node(mix.name)
+            clickAction("Sound actions")
+            node("Close sound actions")
+            clickAction("Like")
+            kotlinx.coroutines.withTimeout(6000) {
+                dao.sounds().first { sounds -> sounds.any { it.id == beta.id && it.liked } }
+            }
+            clickAction("Sound actions")
+            clickAction("Unlike")
+            kotlinx.coroutines.withTimeout(6000) {
+                dao.sounds().first { sounds -> sounds.any { it.id == beta.id && !it.liked } }
+            }
+            clickAction("Sound actions")
+            clickAction("Edit metadata")
+            node("Description")
+            clickAction("Cancel")
+            clickAction("Sound actions")
+            clickAction("Play next")
+            await("action sheet inserts a sound next") {
+                onMain {
+                    val next = player.currentMediaItemIndex + 1
+                    player.mediaItemCount == 4 && next in 1 until player.mediaItemCount &&
+                        player.getMediaItemAt(next).mediaId == beta.id
+                }
+            }
+            clickAction("Sound actions")
+            clickAction("Add to queue")
+            await("action sheet appends to the queue") {
+                onMain { player.mediaItemCount == 5 && player.getMediaItemAt(4).mediaId == beta.id }
+            }
+
+            clickAction("Settings")
+            clickAction("Appearance")
+            node("Home display name")
+            val screen = activity.resources.displayMetrics
+            drag(Rect(60, (screen.heightPixels * .70f).toInt(), 61, (screen.heightPixels * .70f).toInt()+1), -screen.heightPixels * .49f)
+            clickAction("Subtle")
+            clickAction("Compact")
+            kotlinx.coroutines.withTimeout(6000) {
+                app.settings.data.first { it[glassKey] == "Subtle" && it[densityKey] == "Compact" }
+            }
+            clickAction("Open Now Playing")
+            node("NOW PLAYING")
+            back()
+            node("Interface density")
+            onMain { activity.recreate() }
+            await("settings activity recreated") {
+                onMain {
+                    ActivityLifecycleMonitorRegistry.getInstance()
+                        .getActivitiesInStage(Stage.RESUMED)
+                        .any { it is MainActivity && it !== activity }
+                }
+            }
+            await("chosen appearance settings are shown after recreation") {
+                listOf("Compact", "Subtle").all { label ->
+                    generateSequence(accessibilityNode(label)) { it.parent }.take(3).any {
+                        it.isSelected || (it.isCheckable && it.isChecked)
+                    }
+                }
+            }
+        } finally {
+            onMain {
+                player.clearMediaItems()
+                player.release()
+                activity.finish()
+            }
+            app.settings.edit {
+                preferences[glassKey]?.let { old -> it[glassKey] = old } ?: it.remove(glassKey)
+                preferences[densityKey]?.let { old -> it[densityKey] = old } ?: it.remove(densityKey)
+            }
+            dao.remove(mix)
+            for (sound in listOf(alpha, beta, gamma)) {
+                dao.remove(sound)
+                File(app.filesDir, sound.file).delete()
+                sound.art?.let { File(app.filesDir, it).delete() }
+            }
+        }
+    }
+
+    @Test
+    fun transportAfterEditorPreview() = runBlocking {
+        val sound = fixture("Editor transport with a title that wraps to two lines", null)
+        val activity = inst.startActivitySync(
+            Intent(app, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        )
+        val player = withContext(Dispatchers.Main) {
+            MediaController.Builder(app, SessionToken(app, ComponentName(app, Playback::class.java)))
+                .buildAsync()
+        }.get(15, TimeUnit.SECONDS)
+        try {
+            onMain {
+                player.setMediaItem(sound.item(app))
+                player.repeatMode = Player.REPEAT_MODE_OFF
+                player.prepare()
+                player.play()
+            }
+            await("playing") { onMain { player.isPlaying } }
+            tap(node("Open Now Playing"))
+            node("Playback position")
+            SystemClock.sleep(500)
+            tap(node("Edit sound"))
+            clickAction("Preview selection")
+            await("preview") { onMain { player.currentMediaItem?.mediaId == "preview-" + sound.id } }
+            back()
+            await("original playing") { onMain { player.currentMediaItem?.mediaId == sound.id && player.isPlaying } }
+            node("Playback position")
+            SystemClock.sleep(500)
+            tap(node("Pause"))
+            await("paused by tap") { onMain { !player.playWhenReady } }
+            SystemClock.sleep(350)
+            tap(node("Play"))
+            await("resumed by tap") { onMain { player.isPlaying } }
+
+            tap(node("Edit sound"))
+            clickAction("Live preview")
+            await("live preview") { onMain { player.currentMediaItem?.mediaId == "preview-" + sound.id && player.isPlaying } }
+            var container = accessibilityNode("Preview selection") ?: accessibilityNode("Stop")
+            while (container != null && !container.isScrollable) container = container.parent
+            if (bounds("Pitch") == null) {
+                container?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                SystemClock.sleep(600)
+            }
+            fun moveSlider(maximum: Float, value: Float) {
+                fun find(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+                    if (root.isVisibleToUser && root.rangeInfo?.max == maximum) return root
+                    for (i in 0 until root.childCount) root.getChild(i)?.let { find(it) }?.let { return it }
+                    return null
+                }
+                val args = Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, value) }
+                await("slider to $value") {
+                    automation.rootInActiveWindow?.let { find(it) }
+                        ?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, args) == true
+                }
+            }
+            moveSlider(2f, 1.25f)
+            await("live speed") { onMain { player.isPlaying && player.playbackParameters.speed == 1.25f } }
+            moveSlider(12f, 6f)
+            await("live pitch with speed retained") { onMain {
+                player.isPlaying && player.playbackParameters.speed == 1.25f &&
+                    player.playbackParameters.pitch in 1.41f..1.42f
+            } }
+            back()
+            await("normal playback restored") { onMain {
+                player.currentMediaItem?.mediaId == sound.id && player.playbackParameters.speed == 1f &&
+                    player.playbackParameters.pitch == 1f
+            } }
+        } finally {
+            onMain {
+                player.clearMediaItems()
+                player.release()
+                activity.finish()
+            }
+            app.db.library().remove(sound)
+            File(app.filesDir, sound.file).delete()
+        }
+    }
+
+    @Test
+    fun miniPlayerReplaysAnEndedSound() = runBlocking {
+        val sound = fixture("End-of-queue replay", null, seconds = 2)
+        val activity = inst.startActivitySync(
+            Intent(app, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        )
+        val player = withContext(Dispatchers.Main) {
+            MediaController.Builder(app, SessionToken(app, ComponentName(app, Playback::class.java)))
+                .buildAsync()
+        }.get(15, TimeUnit.SECONDS)
+        try {
+            onMain {
+                player.setMediaItem(sound.item(app))
+                player.repeatMode = Player.REPEAT_MODE_OFF
+                player.prepare()
+                player.play()
+            }
+            await("one sound reaches the natural end") { onMain { player.playbackState == Player.STATE_ENDED } }
+            clickAction("Play")
+            await("Play starts the ended sound again") {
+                onMain { player.isPlaying && player.currentPosition in 20..1700 }
+            }
+        } finally {
+            onMain {
+                player.clearMediaItems()
+                player.release()
+                activity.finish()
+            }
+            app.db.library().remove(sound)
+            File(app.filesDir, sound.file).delete()
+        }
+    }
+
+    private suspend fun withTimeoutForPlaylist(id: String, expected: List<String>) {
+        val dao = app.db.library()
+        val found = kotlinx.coroutines.withTimeoutOrNull(8000) {
+            dao.members().first { members ->
+                members.filter { it.playlist == id }.map { it.sound } == expected
+            }
+        }
+        if (found == null) {
+            assertEquals(expected, dao.members().first().filter { it.playlist == id }.map { it.sound })
+        }
+    }
+
+    private fun setText(label: String, text: String) {
+        node(label)
+        var field = accessibilityNode(label)
+        while (field != null && !field.isEditable) field = field.parent
+        val argument = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        assertTrue("Editable search field", field?.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, argument) == true)
+    }
+
+    private fun assertTransport(player: Player, sounds: List<Sound>, current: Int, playing: Boolean) {
+        assertEquals(sounds.map { it.id }, (0 until player.mediaItemCount).map {
+            player.getMediaItemAt(it).mediaId
+        })
+        assertEquals(sounds[current].id, player.currentMediaItem?.mediaId)
+        assertEquals(playing, player.playWhenReady)
+        assertTrue(player.shuffleModeEnabled)
+        assertEquals(Player.REPEAT_MODE_ALL, player.repeatMode)
+    }
+
+    private suspend fun fixture(title: String, color: Int?, seconds: Int = 45): Sound = withContext(Dispatchers.IO) {
+        val id = UUID.randomUUID().toString()
+        val audio = File(app.filesDir, "$id.wav")
+        val rate = 16_000
+        val samples = ByteBuffer.allocate(rate * 2).order(ByteOrder.LITTLE_ENDIAN).apply {
+            repeat(rate) { sample ->
+                putShort((1500 * kotlin.math.sin(sample * 2.0 * Math.PI * 330 / rate)).toInt().toShort())
+            }
+        }.array()
+        audio.outputStream().use { out ->
+            val bytes = samples.size * seconds
+            val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+                .put("RIFF".toByteArray()).putInt(36 + bytes).put("WAVEfmt ".toByteArray())
+                .putInt(16).putShort(1).putShort(1).putInt(rate).putInt(rate * 2)
+                .putShort(2).putShort(16).put("data".toByteArray()).putInt(bytes)
+            out.write(header.array())
+            repeat(seconds) { out.write(samples) }
+        }
+        val art = color?.let {
+            val image = Bitmap.createBitmap(480, 480, Bitmap.Config.ARGB_8888)
+            image.eraseColor(it)
+            File(app.filesDir, "$id.png").apply {
+                outputStream().use { stream -> image.compress(Bitmap.CompressFormat.PNG, 100, stream) }
+            }.name.also { image.recycle() }
+        }
+        Sound(id, title, "Motion verification", "", audio.name, art, seconds * 1000L,
+            audio.length(), "audio/wav", rate * 16, rate, 1, "Local", null, null, null, Audio.checksum(audio))
+            .also { app.db.library().add(it) }
+    }
+
+    private fun <T> onMain(action: () -> T): T {
+        var result: Result<T>? = null
+        inst.runOnMainSync { result = runCatching(action) }
+        return result!!.getOrThrow()
+    }
+
+    private fun await(description: String, condition: () -> Boolean) {
+        val deadline = SystemClock.uptimeMillis() + 9000
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (condition()) return
+            SystemClock.sleep(35)
+        }
+        fun labels(node: AccessibilityNodeInfo): List<String> =
+            listOfNotNull(node.text?.toString(), node.contentDescription?.toString()) +
+                (0 until node.childCount).flatMap { node.getChild(it)?.let(::labels).orEmpty() }
+        val visible = automation.rootInActiveWindow?.let(::labels).orEmpty()
+        saveScreenshot("failure")
+        fail("Timed out waiting for $description. Visible labels: $visible")
+    }
+
+    private fun accessibilityNode(label: String): AccessibilityNodeInfo? {
+        fun find(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            if (node.isVisibleToUser && (node.text?.toString() == label ||
+                    node.contentDescription?.toString() == label ||
+                    node.hintText?.toString() == label ||
+                    (node.isEditable && node.text?.toString() == ", $label"))
+            ) return node
+            for (index in 0 until node.childCount) {
+                node.getChild(index)?.let { find(it) }?.let { return it }
+            }
+            return null
+        }
+        return automation.rootInActiveWindow?.let { find(it) }
+    }
+
+    private fun bounds(label: String): Rect? =
+        accessibilityNode(label)?.let { node -> Rect().also(node::getBoundsInScreen) }
+
+    private fun clickAction(label: String) {
+        node(label)
+        var action = accessibilityNode(label)
+        while (action != null && !action.isClickable) action = action.parent
+        assertTrue("$label has an accessible click action",
+            action?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
+    }
+
+    private fun node(label: String): Rect {
+        var result: Rect? = null
+        await(label) { bounds(label)?.also { result = it } != null }
+        return result!!
+    }
+
+    private fun tap(rect: Rect) {
+        val x = rect.exactCenterX()
+        val y = rect.exactCenterY()
+        val time = pointer(MotionEvent.ACTION_DOWN, x, y)
+        SystemClock.sleep(45)
+        pointer(MotionEvent.ACTION_UP, x, y, time)
+    }
+
+    private fun drag(rect: Rect, dy: Float) {
+        val x = rect.exactCenterX()
+        val y = rect.exactCenterY()
+        val down = pointer(MotionEvent.ACTION_DOWN, x, y)
+        for (step in 1..8) {
+            SystemClock.sleep(16)
+            pointer(MotionEvent.ACTION_MOVE, x, y + dy * step / 8, down)
+        }
+        pointer(MotionEvent.ACTION_UP, x, y + dy, down)
+    }
+
+    private fun pointer(action: Int, x: Float, y: Float, down: Long = SystemClock.uptimeMillis()): Long {
+        val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+        event.source = InputDevice.SOURCE_TOUCHSCREEN
+        try {
+            assertTrue(automation.injectInputEvent(event, true))
+        } finally {
+            event.recycle()
+        }
+        return down
+    }
+
+    private fun back() {
+        ParcelFileDescriptor.AutoCloseInputStream(
+            automation.executeShellCommand("input keyevent KEYCODE_BACK")
+        ).use { it.readBytes() }
+    }
+
+    private val profiling get() = InstrumentationRegistry.getArguments().getString("profile") == "true"
+
+    private fun profileFrames(activity: Activity, label: String, scenario: () -> Unit) {
+        if (!profiling) {
+            scenario()
+            return
+        }
+        val thread = HandlerThread("tronix-frame-metrics").apply { start() }
+        val durations = mutableListOf<Long>()
+        val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+            val total = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
+            if (total > 0 && metrics.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 0L) {
+                durations.add(total)
+            }
+        }
+        onMain { activity.window.addOnFrameMetricsAvailableListener(listener, Handler(thread.looper)) }
+        try {
+            scenario()
+        } finally {
+            onMain { activity.window.removeOnFrameMetricsAvailableListener(listener) }
+            thread.quitSafely()
+            thread.join(2000)
+            val sorted = durations.sorted()
+            if (sorted.isNotEmpty()) {
+                val median = sorted[sorted.size / 2] / 1e6
+                val p95 = sorted[((sorted.size - 1) * .95).toInt()] / 1e6
+                Log.i("TronixFrames", "$label count=${sorted.size} median=$median p95=$p95 over16ms=${sorted.count { it > 16_666_667 }}")
+            }
+        }
+    }
+
+    private fun saveScreenshot(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("capturePlayer") != "true") return
+        SystemClock.sleep(300)
+        val screenshot = automation.takeScreenshot() ?: return
+        File(app.cacheDir, "player-$name.png").outputStream().use {
+            screenshot.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        screenshot.recycle()
+    }
+}

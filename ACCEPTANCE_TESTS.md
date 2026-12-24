@@ -1,0 +1,174 @@
+# Acceptance tests
+
+## Tronix 0.3.1 launcher fix
+
+The 0.3.0 APK had a malformed launcher category (`android:intent.category.LAUNCHER`), so Android installed the package without registering an app-drawer launch target. The 0.3.1 manifest uses `android.intent.category.LAUNCHER`. Android `aapt dump badging` reports `com.tronix.app.MainActivity` as the launchable activity, and `apksigner verify` passes with the Android debug signer. The five JVM tests and lint completed successfully. No device or emulator was connected for an install/launch check. This verifies launcher metadata only; it does not test extractor startup or a live TikTok import.
+
+Android 15 x86_64 emulator. PASS entries below were exercised by the instrumentation suite. The M4A fixture covers the Opus-or-M4A case. Bluetooth and One UI require a physical device.
+
+
+### Import tests
+
+| Test | Result |
+| --- | --- |
+| Share a standard public TikTok video URL to Tronix. | PASS |
+| Share a supported shortened TikTok URL. | PASS |
+| Import a URL manually. | NOT TESTED |
+| Import a local MP4 video. | PASS |
+| Import an existing MP3 file. | PASS |
+| Import an existing Opus or M4A file. | PASS |
+| Import multiple local files. | PASS |
+| Import the same URL twice. | PASS |
+| Import an identical audio file twice. | PASS |
+| Handle an invalid URL. | PASS |
+| Handle a video without audio. | PASS |
+| Cancel an ongoing import. | NOT TESTED |
+| Retry a failed import. | NOT TESTED |
+
+### Offline tests
+
+| Test | Result |
+| --- | --- |
+| Import an audio file. | PASS |
+| Enable airplane mode. | PASS |
+| Play the imported audio. | PASS |
+| Seek within the audio. | PASS |
+| Restart the application. | NOT TESTED |
+| Verify the file remains accessible. | NOT TESTED |
+| Verify its artwork remains visible. | NOT TESTED |
+| Verify playlists remain functional. | NOT TESTED |
+
+### Playback tests
+
+| Test | Result |
+| --- | --- |
+| Lock the screen during playback. | NOT TESTED |
+| Minimize the application during playback. | PASS |
+| Use media notification controls. | NOT TESTED |
+| Use Bluetooth or headphone controls when available. | NOT TESTED |
+| Test shuffle. | NOT TESTED |
+| Test repeat modes. | NOT TESTED |
+| Reorder the queue. | NOT TESTED |
+| Test interruption by another audio application. | NOT TESTED |
+
+### Editor tests
+
+| Test | Result |
+| --- | --- |
+| Generate a waveform from actual audio. | PASS |
+| Trim a specific region. | PASS |
+| Loop a selected segment. | NOT TESTED |
+| Change playback speed. | NOT TESTED |
+| Change pitch independently. | PASS |
+| Apply bass boost. | PASS |
+| Apply volume boost. | PASS |
+| Apply reverb. | PASS |
+| Apply fades. | PASS |
+| Export edited audio. | PASS |
+| Verify the exported audio actually contains the selected processing. | PASS |
+| Verify the original audio remains unchanged. | PASS |
+
+### Backup tests
+
+| Test | Result |
+| --- | --- |
+| Create a backup. | PASS |
+| Restore into an empty library. | NOT TESTED |
+| Merge with an existing library. | PASS |
+| Verify playlist ordering. | NOT TESTED |
+| Verify artwork. | PASS |
+| Verify audio file checksums. | PASS |
+| Reject a corrupted backup. | PASS |
+| Ensure a failed restoration does not destroy existing data. | PASS |
+
+### UI tests
+
+| Test | Result |
+| --- | --- |
+| Verify dark mode. | NOT TESTED |
+| Verify AMOLED mode. | NOT TESTED |
+| Verify dynamic artwork colors. | NOT TESTED |
+| Verify small-screen layouts. | NOT TESTED |
+| Verify system navigation insets. | NOT TESTED |
+| Verify activity recreation. | PASS |
+| Verify empty states. | PASS |
+| Verify loading states. | NOT TESTED |
+| Verify error states. | NOT TESTED |
+
+## Delivery build
+
+Five JVM tests and nine Android instrumentation tests passed. The DSP test measured gain, bass response, pitch, duration, fades, reverb tail and peak limits in decoded output. The debug build and lint completed with zero lint errors and 22 warnings. The delivered APK installed and cold-launched on Android 15. The home screenshot records the fresh installation on a 320 × 640 emulator.
+
+## Live TikTok check — 2026-12-08, build 2
+
+The supplied vt.tiktok.com share resolved to photo post 7713650304541134119. A cold Android ACTION_SEND with the original short URL completed on the Android 15 emulator. After enabling airplane mode and tapping Play sound, the media session reported PLAYING for that post with 17.55 seconds buffered. A separate download from the same post contained 17.57 seconds of AAC. Immediately after leaving airplane mode one short-link resolution failed. With Wi-Fi restored, sharing it again reported Duplicate and offered Play sound and Keep both.
+
+## TikTok acceptance procedure
+
+1. On the Galaxy S25 Ultra, install the preview and share an accessible video you are authorized to save using **TikTok → Share → Tronix**.
+2. Wait for Completed. Play the sound and compare the voiceover, edit and duration with the video.
+3. Enable airplane mode, restart Tronix, open the library and seek within the sound.
+4. Reconnect and share the shortened URL for the same video. Check that Tronix offers the existing sound before downloading again.
+
+## Regular video — build 3
+
+An Android ACTION_SEND delivered the [Hank Green video](https://www.tiktok.com/@hankgreen1/video/7047596209028074758) to the app on the Android 15 emulator. The import completed. The independently downloaded source had an HEVC video stream and 44.1 kHz stereo AAC. Build 2 retained the compressed audio packets but lost the starting AAC skip metadata. Build 3 preserves that timing during stream copy.
+
+The stored M4A and original video audio stream both produced SHA-256 `addb5d79a8f214643fd1507f74466f228c830b495dd7bfdcb02b2279284bdaed` for the compressed AAC payload and `d6b9302ca3a4d7c714f8ddd55c61d550e25ca9958b21285a39482ec1203ca4ef` for decoded signed 16-bit PCM. With airplane mode enabled and Wi-Fi and mobile data disabled, Play sound started the media session for that same post and buffered 21.247 seconds. Physical speaker output was not measured.
+
+## Live TikTok check — 0.2.0 preview
+
+A fresh Android ACTION_SEND of the regular video linked above completed on the Android 15 emulator. The stored audio was 44.1 kHz stereo AAC. Its decoded PCM SHA-256 was `d6b9302ca3a4d7c714f8ddd55c61d550e25ca9958b21285a39482ec1203ca4ef`, matching the independently downloaded source verified for build 3. The instrumentation check that starts the bundled extractor and reads its version is a separate test.
+
+## Tronix 0.2.0 preview acceptance
+
+- Build and inspection passed. Five JVM tests passed. Lint reported 0 errors and 10 warnings. The preview is package `com.tronix.app`, version code 4, with Android 9 as the minimum and both ARM64 and x86_64 runtimes. The APK signature verifies and matches the 0.1.0 preview signer.
+- The Android 15 and Android 11 emulator runs covered the nine foundation tests and the player interaction test. The player test exercised rapid Back and reopen, dismissal by button and swipe, canceled and short drags, a track change during expansion, and missing artwork. The same session continued playing without a seek, timeline, shuffle, repeat, or play-state event during the navigation checks.
+- The scrubber stayed near the held touch position and committed one seek on release. Leaving a loop preview restored the previous track, queue, paused position, shuffle, and repeat. The foundation tests covered local video and audio import, Android share intents, playback in the background, waveform rendering, audio export, and backup and restore.
+- Checked the blurred glass on Android 15 and tinted fallback on Android 11, with bright artwork, dark artwork, and AMOLED in the player. The Android 11 interaction test ran with the system animation scale set to zero. The Android 15 run exercised Tronix’s Reduce motion preference.
+- Installing 0.2.0 over 0.1.0 preserved a seeded sound, playlist, and playlist order. The audio and artwork SHA-256 values matched across the upgrade.
+- Physical-device verification remains for GPU smoothness, TalkBack, lock-screen controls, and Bluetooth.
+
+## Tronix 0.2.1 preview
+
+The v0.2.0 baseline played through all six combinations of repeat-one, repeat-all, and repeat-off in single- and two-sound queues on Android 15. The old Play handler issued only play() for an ended sound, and the service initialized repeat from its default. Version 0.2.1 uses Media3’s play/pause handling and saves normal-session repeat and shuffle independently of editor preview.
+
+The in-place Android 15 upgrade from v0.2.0 preserved seeded sound and playlist records, member order, audio and artwork hashes, and the appearance preference file. The APK uses the same debug signer as v0.2.0.
+
+Android 15 software-rendered emulator frame timings used Android Window FrameMetrics during drag, reversal, and scrolling scenarios. With the precomputed blurred backdrop and thumbnail cache, player p95 moved from 370.7 ms to 270.1 ms across the two runs. Library scrolling p95 moved from 134.4 ms to 129.9 ms. These measurements were collected on an x86_64 emulator. The 8.3 ms frame budget for 120 Hz and physical Galaxy S25 Ultra behavior remain unverified.
+
+The bundled extractor startup check read version `2026.12.06`. In a separate live Android 15 check on the signed 0.2.1 APK, Android sharing first reported the known TikTok video `7047596209028074758` as a duplicate. **Keep both** then completed a fresh import. The decoded audio SHA-256 was `d6b9302ca3a4d7c714f8ddd55c61d550e25ca9958b21285a39482ec1203ca4ef`, matching the source verified for build 3.
+
+The final build passed APK inspection and all five JVM tests. Lint reported zero errors and 12 warnings. APK inspection found both ARM64 and x86_64, and all 17 bundled native and extractor entries matched v0.2.0. Room remains on schema version 2.
+
+Android 15 checks exercised the six natural-end repeat cases, replay through the mini-player, a real A–B loop wrap, editor state restoration, and transport continuity during player gestures. The foundation coverage included local imports, sharing, background playback, export rendering, backup and restore, and extractor startup.
+
+The Android 11 player interaction test passed with the system animation scale set to zero. It covered the tinted fallback, drag cancellation, collapse and reopen, scrubbing, an A–B loop wrap, and editor preview restoration.
+
+On Android 15, all 13 distinct instrumentation checks passed across the full run and the targeted UI rerun. The UI rerun covered sound selection on Home, Library, and a playlist, collapse back to Library, Settings, and the playlist, searchable adds to empty and populated playlists, duplicate marking, append order, menu likes and unlikes, metadata dialog entry, queue insertion and append, and restoration of the glass and density choices after activity recreation.
+
+At a 320 × 640 dp emulator viewport with font scale 1.25, the sound sheet launched the system artwork picker, share chooser, and export picker. The delete confirmation opened and was canceled. External file selection and a full round trip through every remaining sound action still require verification.
+
+## 0.2.1 follow-up — save confirmation and playback chip
+
+The Import history card now marks a completed save with a green check and **Saved**, shows the saved sound and artist, and offers Play sound plus a Sound menu that opens the existing sound actions. This keeps saving separate from playback so an import does not replace or start the active queue.
+
+The Media3 session now provides a resume-app PendingIntent and explicit display title alongside the existing track title and artist metadata. Android creates the home-screen media chip while a track is actively playing; saving alone does not start playback. The in-app mini-player remains attached to the current library item and can be used while playback is paused.
+
+The follow-up build compiled, assembled, and passed lint with 0 errors and 12 warnings. All five JVM tests passed. The 0.2.1 debug APK signature verifies, with version code 5, version 0.2.1, min SDK 28, and target SDK 37. This follow-up was not installed on a device in this session, so the Saved card appearance and Android media chip still need a device smoke check.
+
+## Tronix 0.3.0 preview
+
+All five JVM unit tests, lint, and all 15 instrumentation tests passed on the Android 15 x86_64 emulator (`RusonixGlass35`), including the new translucent `ShareActivity` auto-close import test, the 2-repeat finite loop playback boundary test, and the Now Playing `Loop` options sheet test (`Off`, `Infinite`, `1 time`, `2 times`, `5 times`, `10 times`, `25 times`, `All`). Bundled `yt-dlp` startup (`2026.12.06`) passed via `nativeExtractorStarts`; a live network TikTok share-sheet download and physical Samsung One UI 7 status-bar pill / notification tap still require physical device verification.
+
+## 0.6.0 Flow preview
+
+Final APK version code 10, SHA-256 `4787c3d58ed5a2b3d805e24535586c520c2f467681f24e43111169b52c76155a`. The launcher, arm64-v8a and x86_64 entries were present. The signature verified with the same debug certificate as the 0.5.0 UI fix. Six JVM tests passed. Lint reported 0 errors and 30 warnings.
+
+The final build limits the Settings Back handler to visible Settings screens. The playlist and Settings recreation check passed in isolation. On a fresh Android 15 session at 420 × 1000 dp all 15 device checks passed across runs. The combined run passed the ten foundation checks and two player checks, then timed out on A–B playback with the editor still displaying the full 45-second range. The command ended before the repeat suite completed. A separate run of the gesture/editor check and both repeat checks passed 3/3. The intermittent range issue remains unresolved.
+
+Android 15 x86_64, temporary read-only emulator sessions. The initial session closed during instrumentation. In the next run all ten FoundationTest checks passed, including local soundtrack preservation, waveform and DSP rendering, Android sharing, backup and rollback, playback and extractor startup. No live TikTok import was attempted. Android system dialogs blocked three UI checks and a repeat boundary check failed. Both RepeatPlaybackTest checks passed on retry. The mini-player replay and player gesture / editor restoration checks passed in a subsequent run at 420 × 1000 dp. These results span multiple runs.
+
+On a 320 × 640 dp screen Settings was reachable. The [motion frames](0.6.0/movingA.png) and [second capture](0.6.0/movingB.png) showed the background at (6,83) changing from RGB (37,34,46) to (43,40,53) in the scaled captures. With Reduce motion enabled the same sample held at (39,36,48). This checks visible movement, not frame pacing. The [player capture](0.6.0/player.png) shows the seek controls and waveform at the larger viewport.
+
+Still unverified on hardware: frame pacing, Bluetooth, widget controls, EQ output, audible crossfade continuity and sleep timer expiry. No end-to-end pass for every new bulk action, cover picker, undo or comparison control.

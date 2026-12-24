@@ -1,0 +1,48 @@
+# Changes
+
+## 0.6.0 Flow preview
+
+- Appearance adds an optional 24-second ambient light drift, display name, time-of-day greeting and Home section controls. Reduce motion, system animation scale zero and AMOLED suppress drift.
+- Home shows real covers and a recently played carousel. Continue listening uses the active queue. Compact navigation keeps the Settings tab, and Search requests focus.
+- Now Playing adds waveform seeking, swipe navigation, double-tap to like, a single Loop menu, and audio controls. Swipe up from the mini-player to expand and pull down from the top of the player to collapse.
+- Playback adds a sleep timer, a five-band device equalizer with presets, and optional crossfade for ordered playback of longer tracks. The default speed is restored from DataStore.
+- Queue adds drag handles, undo removal and playlist saving. Library adds bulk playlist selection, smart collections, custom covers and an undo window for deletion. Settings includes listening statistics and six sections.
+- The editor compares the original selection with a live or rendered edit and returns to its entry screen. Import history offers a new picker for expired local files. A home-screen widget provides playback controls.
+
+## 0.5.0 preview
+
+Redesigns the UI with a dark frosted liquid-glass aesthetic featuring ambient radial lighting, vivid gradient-mesh playlist cards on Home, a sleek frosted mini-player pill with bottom hairline progress bar, a centered Now Playing artwork glass bezel with a glowing circular Play/Pause button, a pill-shaped glass action dock (Like, Loop, Share, Edit sound), and a redesigned Queue screen with an elevated active-track card. Expands Settings with Accent theme (Lavender, Cyan, Rose, Amber, Emerald), Ambient glow, Artwork corner style, Skip silence, Resume last position, Default playback speed, Seek step duration, Show remaining time, Keep screen on, Default library sort and layout, Show codec badge, Show file size in rows, Confirm before deleting, and temp cache cleanup.
+
+UI follow-up: fixes low-contrast page and section headings by setting the app's inherited foreground color, and applies a rounded Google Sans Flex display face to primary headlines.
+
+## 0.4.0 preview
+
+Redesigns navigation, mini-player, Now Playing, Settings, and the Sound Editor inspired by SpatialFlow. Adds a floating pill navigation bar with an expanding active tab and detached circular Search button, a floating pill mini-player with circular artwork progress ring and transport controls, rounded-square Now Playing artwork with deep artwork-tinted gradient, pill action chips, codec badge with elapsed/remaining times, and bold rounded-pill transport buttons. Fixes Sound Editor live speed/pitch preview (updating in real time and restoring original playback parameters on exit), Share export path handling, M4A faststart and cover-art pixel format for rendered previews, and negative fade-out start clamping. Adds a sticky Sound Editor header and bottom action bar, non-clipping transport controls, and collapsible custom presets.
+
+## 0.3.1 preview
+
+Fixes the launcher category so Android displays Tronix in the app drawer and offers the normal Open action after installation.
+
+## 0.3.0 preview
+
+Sharing from TikTok or other apps now opens a translucent overlay card (`Saving to Tronix...` → `Saved ✓`) and returns directly to the source app instead of jumping into the full library. Media notifications export the `MediaSessionService`, use a monochrome status-bar glyph, set music audio attributes, and open directly to Now Playing when tapped. Playback and the editor add finite loop counts (`Off`, `Infinite`, `1`, `2`, `5`, `10`, `25` times, and `All`) with live remaining repeat tracking, alongside smoother page, mini-player, artwork, and control animations.
+
+## 0.2.1 preview
+
+Sounds play from the current page, and the mini-player returns there on collapse. Play restarts an ended sound, and the service saves the selected repeat and shuffle modes. Settings adds glass intensity and interface density. Sound actions open in a grouped bottom sheet, and user playlists can add multiple sounds from a searchable library picker.
+
+## 0.2.0 preview
+
+The mini-player and Now Playing share a single artwork transition. Tap to expand, then swipe down from the player header or use the collapse button. The floating controls use artwork-tinted glass, with a bounded blurred backdrop on Android 12 and later. The tab indicator and playback buttons have motion feedback, and the player also honors Reduce motion and the Android animation scale.
+
+## 0.1.0 preview
+
+Initial native Android library with share intents, public TikTok link handling, local batch import, AAC packet copying, duplicate detection and app-private storage. Adds Media3 playback, playlists, likes, metadata and artwork editing, a waveform editor, rendered audio exports, AMOLED appearance and local backups.
+
+### Preview build 2
+
+Accept TikTok slideshow share redirects, import the post’s attached audio, and refresh the bundled extractor on in-place upgrades.
+
+### Preview build 3
+
+Preserve AAC encoder padding metadata when importing video soundtracks. Verified compressed and decoded audio equality and offline playback with a regular TikTok video.

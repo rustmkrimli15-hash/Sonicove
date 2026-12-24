@@ -1,0 +1,6 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:gravity="center_vertical" android:padding="8dp" android:background="#F2191722" android:layout_width="match_parent" android:layout_height="match_parent">
+<TextView android:id="@+id/track" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="Sonicove" android:textColor="#FFFFFF" android:maxLines="2" android:ellipsize="end"/>
+<ImageButton android:id="@+id/prev" android:layout_width="48dp" android:layout_height="48dp" android:background="@android:color/transparent" android:contentDescription="Previous" android:src="@android:drawable/ic_media_previous"/>
+<ImageButton android:id="@+id/toggle" android:layout_width="48dp" android:layout_height="48dp" android:background="@android:color/transparent" android:contentDescription="Play or pause" android:src="@android:drawable/ic_media_play"/>
+<ImageButton android:id="@+id/next_track" android:layout_width="48dp" android:layout_height="48dp" android:background="@android:color/transparent" android:contentDescription="Next" android:src="@android:drawable/ic_media_next"/>
+</LinearLayout>
