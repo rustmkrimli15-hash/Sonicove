@@ -29,13 +29,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.core.os.bundleOf
 import androidx.datastore.preferences.core.*
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.media3.common.Player
 import androidx.media3.common.util.Util
@@ -74,6 +73,8 @@ fun TronixScreen(
     val prefs by remember {
         app.settings.data.map { p ->
             TronixPrefs(
+                glowLevel = (p[glowLevelKey] ?: 1f).coerceIn(.5f, 1.4f),
+                glowPeriod = (p[glowPeriodKey] ?: 11000).coerceIn(6000, 20000),
                 drift = p[driftKey] ?: false,
                 displayName = p[nameKey].orEmpty(),
                 hidden = p[sectionsKey].orEmpty(),
@@ -84,6 +85,8 @@ fun TronixScreen(
                 amoled = p[amoledKey] ?: false,
                 dynamic = p[dynamicKey] ?: true,
                 reduceMotion = p[motionKey] ?: false,
+                glassStyle = GlassStyle.entries.find { it.name == p[glassStyleKey] } ?: GlassStyle.Liquid,
+                transparency = (p[transparencyKey] ?: .55f).coerceIn(0f, 1f),
                 glass = GlassIntensity.entries.find { it.name == p[glassKey] } ?: GlassIntensity.Balanced,
                 density = InterfaceDensity.entries.find { it.name == p[densityKey] } ?: InterfaceDensity.Comfortable,
                 accentTheme = AccentTheme.entries.find { it.name == p[accentThemeKey] } ?: AccentTheme.Lavender,
@@ -120,7 +123,8 @@ fun TronixScreen(
     }
     var previousEditor by rememberSaveable { mutableStateOf("Library") }
     var previousImport by rememberSaveable { mutableStateOf("Home") }
-    var search by remember { mutableIntStateOf(0) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
     var batchIds by remember { mutableStateOf(emptyList<String>()) }
     val snackbar = remember { SnackbarHostState() }
     var underPlayer by rememberSaveable { mutableStateOf("Home") }
@@ -161,7 +165,7 @@ fun TronixScreen(
     val motion = !reduced && (scope.coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) > 0f
     val accent by androidx.compose.animation.animateColorAsState(
         if (dynamic) artwork?.tint ?: prefs.accentTheme.color else prefs.accentTheme.color,
-        if (motion) androidx.compose.animation.core.tween(250) else androidx.compose.animation.core.snap(),
+        if (motion) androidx.compose.animation.core.tween(400) else androidx.compose.animation.core.snap(),
         label = "Artwork accent",
     )
     val playing = remember(revision, player) { player != null && !Util.shouldShowPlayButton(player) }
@@ -200,6 +204,8 @@ fun TronixScreen(
         collapseToMini = collapsing
         if (destination == "Editor") previousEditor = page
         if (destination == "Import" && page != "Import") previousImport = page
+        if (destination != "Library") searching = false
+        if (hasFloatingNavigation(destination) && destination != "Library") query = ""
         page = destination
         backCallback.isEnabled = destination != "Home"
     }
@@ -210,6 +216,7 @@ fun TronixScreen(
     }
     fun back() {
         when {
+            searching -> searching = false
             page == "Editor" -> show(previousEditor)
             page == "Queue" -> {
                 if (underPlayer == "Queue") underPlayer = "Home"
@@ -322,12 +329,14 @@ fun TronixScreen(
             catch (e: Exception) { error = "Could not save cover." }
         }
     }
-    val covers = remember(playlists, members, sounds, chosenCovers) {
+    val mosaics = remember(playlists, members, sounds, chosenCovers) {
         val byId = sounds.associateBy { it.id }
+        val groups = members.groupBy { it.playlist }
         playlists.associate { pl ->
             val chosen = chosenCovers.find { it.startsWith(pl.id + ":") }?.substringAfter(":")
-            pl.id to (chosen?.takeIf { it.startsWith("playlist-covers/") }
-                ?: byId[chosen]?.art ?: members.firstOrNull { it.playlist == pl.id }?.let { byId[it.sound]?.art })
+            val custom = chosen?.takeIf { it.startsWith("playlist-covers/") } ?: byId[chosen]?.art
+            pl.id to (custom?.let { listOf(it) } ?: groups[pl.id].orEmpty().asSequence()
+                .mapNotNull { byId[it.sound]?.art }.distinct().take(4).toList())
         }
     }
     val smart = remember(sounds) {
@@ -351,7 +360,30 @@ fun TronixScreen(
         pendingDelete = ""
     }
     val bg = if (black) Color.Black else Obsidian
+    val companion by androidx.compose.animation.animateColorAsState(
+        if (dynamic) artwork?.companion ?: Color(0xFF82DADA) else prefs.accentTheme.color,
+        if (motion) tween(400) else androidx.compose.animation.core.snap(), label = "Secondary artwork color",
+    )
+    val detail by androidx.compose.animation.animateColorAsState(
+        if (dynamic) artwork?.detail ?: Color(0xFFEE98C2) else prefs.accentTheme.color,
+        if (motion) tween(400) else androidx.compose.animation.core.snap(), label = "Artwork detail",
+    )
+    CompositionLocalProvider(
+        LocalAppearance provides prefs,
+        LocalArtwork provides artwork,
+        LocalDetailColor provides detail,
+        LocalMotion provides motion,
+        LocalPlayingId provides current?.id?.takeIf { playing && page != "Player" },
+        LocalCompanionColor provides companion,
+    ) {
     MaterialTheme(
+        shapes = Shapes(medium = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+            large = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
+            extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(28.dp)),
+        typography = Typography().let { type -> type.copy(
+            titleLarge = type.titleLarge.copy(fontFamily = TronixHeadlineFont, fontWeight = FontWeight.Bold),
+            headlineSmall = type.headlineSmall.copy(fontFamily = TronixHeadlineFont, fontWeight = FontWeight.Bold),
+        ) },
         colorScheme =
             darkColorScheme(
                 primary = accent,
@@ -379,8 +411,12 @@ fun TronixScreen(
                     show(destination)
                     if (hasFloatingNavigation(destination)) collection = ""
                 },
+                searching = searching,
+                query = query,
+                onQuery = { query = it },
+                exitSearch = { searching = false },
                 search = {
-                    search++
+                    searching = true
                     show("Library")
                     collection = ""
                 },
@@ -416,7 +452,12 @@ fun TronixScreen(
                 ) {
                     if (basePage in listOf("Import", "Queue", "Editor"))
                         Action(Icons.AutoMirrored.Rounded.ArrowBack, "Back") { back() }
-                    Label(if (basePage == "Home") "SONICOVE  /  SOUND LIBRARY" else "SONICOVE")
+                    if (basePage == "Home") {
+                        Image(androidx.compose.ui.res.painterResource(com.tronix.app.R.drawable.tronix_icon),
+                            null, Modifier.size(30.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(9.dp)))
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Label("SONICOVE")
                     Spacer(Modifier.weight(1f))
                     if (!notificationsGranted && android.os.Build.VERSION.SDK_INT >= 33) {
                         Action(Icons.Rounded.NotificationsNone, "Enable notifications") {
@@ -431,8 +472,11 @@ fun TronixScreen(
                     modifier = Modifier.weight(1f),
                     transitionSpec = {
                         if (motion) {
-                            fadeIn(tween(140, easing = FastOutSlowInEasing))
-                                .togetherWith(fadeOut(tween(90, easing = FastOutSlowInEasing)))
+                            val fromPlayer = targetState == "Editor" || targetState == "Queue"
+                            (fadeIn(tween(200, delayMillis = if (fromPlayer) 0 else 40)) +
+                                androidx.compose.animation.slideInVertically(tween(250)) { it / 36 })
+                                .togetherWith(if (fromPlayer) ExitTransition.None
+                                    else fadeOut(tween(90, easing = FastOutSlowInEasing)))
                         } else {
                             EnterTransition.None togetherWith ExitTransition.None
                         }
@@ -470,18 +514,9 @@ fun TronixScreen(
                             Column(Modifier.padding(horizontal = 20.dp)) {
                                 Row(
                                     Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 10.dp),
-                                    verticalAlignment = Alignment.Bottom,
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Label("UP NEXT")
-                                        Text(
-                                            "Your Queue",
-                                            fontSize = 32.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = (-1).sp,
-                                            fontFamily = TronixHeadlineFont,
-                                        )
-                                    }
+                                    Box(Modifier.weight(1f)) { Title("Queue") }
                                     TextButton(onClick = {
                                         selection = null
                                         batchIds = (0 until (player?.mediaItemCount ?: 0)).map { player!!.getMediaItemAt(it).mediaId }
@@ -507,91 +542,79 @@ fun TronixScreen(
                                         )
                                     }
                                 } else {
-                                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        itemsIndexed(queue) { i, m ->
-                                            if (i == currentIndex) Label("Now playing")
-                                            if (i == currentIndex + 1) Label("Up next")
-                                            if (i == 0 && currentIndex > 0) Label("Played")
-                                            val isActive = i == currentIndex
-                                            val matching = sounds.find { it.id == m.mediaId }
-                                            GlassCard(
-                                                modifier = Modifier.fillMaxWidth().clickable {
-                                                    player?.seekToDefaultPosition(i)
-                                                    player?.play()
-                                                },
-                                                radius = 20.dp,
-                                                accent = accent,
-                                                highlighted = isActive,
+                                    ReorderableQueue(queue, { from, to -> player?.moveMediaItem(from, to) }) { i, m, grip ->
+                                        if (i == currentIndex) Label("Now playing")
+                                        if (i == currentIndex + 1) Label("Up next")
+                                        if (i == 0 && currentIndex > 0) Label("Played")
+                                        val isActive = i == currentIndex
+                                        val matching = sounds.find { it.id == m.mediaId }
+                                        GlassCard(
+                                            modifier = Modifier.fillMaxWidth().clickable {
+                                                player?.seekToDefaultPosition(i)
+                                                player?.play()
+                                            },
+                                            radius = 20.dp,
+                                            accent = accent,
+                                            highlighted = isActive,
+                                        ) {
+                                            Row(
+                                                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
                                             ) {
-                                                Row(
-                                                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                ) {
-                                                    if (!isActive) {
-                                                        Icon(
-                                                            Icons.Rounded.DragIndicator,
-                                                            null,
-                                                            tint = Muted.copy(alpha = .55f),
-                                                            modifier = Modifier.size(32.dp, 48.dp).pointerInput(i, queue) {
-                                                                var distance = 0f
-                                                                detectVerticalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
-                                                                    val to = (i + Math.round(distance / 76.dp.toPx())).coerceIn(0, queue.lastIndex)
-                                                                    if (to != i) player?.moveMediaItem(i, to)
-                                                                }) { change, dy -> change.consume(); distance += dy }
-                                                            },
-                                                        )
-                                                    }
-                                                    Cover(
-                                                        matching,
-                                                        Modifier.size(if (isActive) 50.dp else 44.dp),
-                                                        radius = prefs.coverStyle.rowRadius,
+                                                if (!isActive) {
+                                                    Icon(
+                                                        Icons.Rounded.DragIndicator,
+                                                        "Reorder " + m.mediaMetadata.title,
+                                                        tint = Muted.copy(alpha = .55f),
+                                                        modifier = Modifier.size(36.dp, 48.dp).then(grip),
                                                     )
-                                                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                                        Text(
-                                                            m.mediaMetadata.title?.toString().orEmpty(),
-                                                            maxLines = 1,
-                                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                                                            color = if (isActive) Color.White else Color.White.copy(alpha = .92f),
-                                                        )
-                                                        Text(
-                                                            matching?.artist?.ifBlank { matching.source }
-                                                                ?: m.mediaMetadata.artist?.toString().orEmpty(),
-                                                            color = Muted,
-                                                            fontSize = 12.sp,
-                                                            maxLines = 1,
-                                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                                        )
+                                                }
+                                                Cover(
+                                                    matching,
+                                                    Modifier.size(if (isActive) 50.dp else 44.dp),
+                                                    radius = prefs.coverStyle.rowRadius,
+                                                )
+                                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                                    Text(
+                                                        m.mediaMetadata.title?.toString().orEmpty(),
+                                                        maxLines = 1,
+                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                                        color = if (isActive) Color.White else Color.White.copy(alpha = .92f),
+                                                    )
+                                                    Text(
+                                                        matching?.artist?.ifBlank { matching.source }
+                                                            ?: m.mediaMetadata.artist?.toString().orEmpty(),
+                                                        color = Muted,
+                                                        fontSize = 12.sp,
+                                                        maxLines = 1,
+                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                                if (isActive) {
+                                                    Surface(
+                                                        onClick = ::toggle,
+                                                        shape = androidx.compose.foundation.shape.CircleShape,
+                                                        color = accent,
+                                                        contentColor = prefs.accentTheme.onColor,
+                                                        modifier = Modifier.size(38.dp),
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(
+                                                                if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                                if (playing) "Pause" else "Play",
+                                                                Modifier.size(20.dp),
+                                                            )
+                                                        }
                                                     }
-                                                    if (isActive) {
-                                                        Surface(
-                                                            onClick = ::toggle,
-                                                            shape = androidx.compose.foundation.shape.CircleShape,
-                                                            color = accent,
-                                                            contentColor = prefs.accentTheme.onColor,
-                                                            modifier = Modifier.size(38.dp),
-                                                        ) {
-                                                            Box(contentAlignment = Alignment.Center) {
-                                                                Icon(
-                                                                    if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                                                    if (playing) "Pause" else "Play",
-                                                                    Modifier.size(20.dp),
-                                                                )
-                                                            }
-                                                        }
-                                                    } else {
-                                                        Action(Icons.Rounded.KeyboardArrowUp, "Move up", i > 0) {
-                                                            player?.moveMediaItem(i, i - 1)
-                                                        }
-                                                        Action(Icons.Rounded.KeyboardArrowDown, "Move down", i < queue.lastIndex) {
-                                                            player?.moveMediaItem(i, i + 1)
-                                                        }
-                                                        Action(Icons.Rounded.Close, "Remove from queue") {
-                                                            player?.removeMediaItem(i)
-                                                            scope.launch {
-                                                                if (snackbar.showSnackbar("Removed from queue", "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed && player != null && matching != null)
-                                                                    player.addMediaItem(i.coerceAtMost(player.mediaItemCount), matching.item(app))
-                                                            }
+                                                } else {
+                                                    QueueActions(i, queue.lastIndex, { to ->
+                                                        player?.moveMediaItem(i, to)
+                                                    }) {
+                                                        player?.removeMediaItem(i)
+                                                        scope.launch {
+                                                            if (snackbar.showSnackbar("Removed from queue", "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed && player != null && matching != null)
+                                                                player.addMediaItem(i.coerceAtMost(player.mediaItemCount), matching.item(app))
                                                         }
                                                     }
                                                 }
@@ -608,6 +631,7 @@ fun TronixScreen(
                                 sounds = sounds,
                                 player = player,
                                 visible = page == "Settings",
+                                current = current,
                                 motion = motion,
                                 openImports = { show("Import") },
                                 onRequestNotifications = {
@@ -636,14 +660,13 @@ fun TronixScreen(
                                         .filter { it.playlist == collection }
                                         .mapNotNull { m -> sounds.find { it.id == m.sound } }
                             LazyColumn(
-                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)
+                                modifier = Modifier.floatingEdge(),
+                                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp)
                             ) {
                                 item {
-                                    Title(
-                                        pl?.name
-                                            ?: if (collection == "liked") "Liked Sounds"
-                                            else if (collection in smart) collection else "Playlists"
-                                    )
+                                    if (collection.isEmpty()) Title("Playlists")
+                                    else PlaylistHeader(pl?.name ?: if (collection == "liked") "Liked Sounds" else collection,
+                                        mosaics[collection] ?: group.mapNotNull { it.art }.distinct().take(4), group.size)
                                 }
                                 if (collection.isEmpty()) {
                                     item {
@@ -652,22 +675,29 @@ fun TronixScreen(
                                         }
                                     }
                                     item {
+                                        Label("Smart playlists")
                                         CollectionRow(
                                             "Liked Sounds",
                                             sounds.count { it.liked },
-                                            true,
+                                            true, sounds.filter { it.liked }.mapNotNull { it.art }.distinct().take(4),
                                         ) {
                                             collection = "liked"
                                         }
                                     }
                                     items(smart.keys.toList()) { name ->
-                                        CollectionRow(name, smart.getValue(name).size, false) { collection = name }
+                                        val tracks = smart.getValue(name)
+                                        CollectionRow(name, tracks.size, false,
+                                            tracks.mapNotNull { it.art }.distinct().take(4)) { collection = name }
+                                    }
+                                    if (playlists.isNotEmpty()) item {
+                                        Spacer(Modifier.height(12.dp))
+                                        Label("Your playlists")
                                     }
                                     items(playlists, key = { it.id }) { p ->
                                         CollectionRow(
                                             p.name,
                                             members.count { it.playlist == p.id },
-                                            false, covers[p.id],
+                                            false, mosaics[p.id].orEmpty(),
                                         ) {
                                             collection = p.id
                                         }
@@ -762,7 +792,7 @@ fun TronixScreen(
                                 { s, l -> play(s, l) },
                                 { batch -> player?.addMediaItems(batch.map { it.item(app) }) },
                                 { batchIds = it; selection = null; dialog = "Add to playlist" },
-                                search, { search = 0 },
+                                searching, query, { query = it },
                                 {
                                     selection = it
                                     dialog = "Actions"
@@ -773,8 +803,8 @@ fun TronixScreen(
                                 prefs,
                                 sounds,
                                 playlists,
-                                covers,
-                                { if (!playing) toggle(); openPlayer() },
+                                mosaics,
+                                { added -> player?.shuffleModeEnabled = false; play(added.first(), added) },
                                 current?.id,
                                 { show("Import") },
                                 { show("Library") },
@@ -944,6 +974,7 @@ fun TronixScreen(
             var description by remember(dialog) { mutableStateOf(s?.description.orEmpty()) }
             var tags by remember(dialog) { mutableStateOf(s?.tags.orEmpty()) }
             AlertDialog(
+                modifier = Modifier.reveal(lift = 16),
                 onDismissRequest = { dialog = "" },
                 title = { Text(dialog) },
                 text = {
@@ -1059,9 +1090,11 @@ fun TronixScreen(
         }
         if (error.isNotBlank())
             AlertDialog(
+                modifier = Modifier.reveal(lift = 16),
                 onDismissRequest = { error = "" },
                 text = { Text(error) },
                 confirmButton = { TextButton(onClick = { error = "" }) { Text("Close") } },
             )
     }
+}
 }

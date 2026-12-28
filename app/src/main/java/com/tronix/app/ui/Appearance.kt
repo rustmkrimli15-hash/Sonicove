@@ -1,6 +1,13 @@
 package com.tronix.app.ui
 
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,9 +31,13 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 internal val amoledKey = booleanPreferencesKey("amoled")
 internal val dynamicKey = booleanPreferencesKey("dynamic")
 internal val motionKey = booleanPreferencesKey("reduceMotion")
+internal val glassStyleKey = stringPreferencesKey("glassStyle")
+internal val transparencyKey = floatPreferencesKey("glassTransparency")
 internal val glassKey = stringPreferencesKey("glassIntensity")
 internal val densityKey = stringPreferencesKey("interfaceDensity")
 internal val accentThemeKey = stringPreferencesKey("accentTheme")
+internal val glowLevelKey = floatPreferencesKey("glowLevel")
+internal val glowPeriodKey = intPreferencesKey("glowPeriodMs")
 internal val driftKey = booleanPreferencesKey("animatedGlow")
 internal val nameKey = stringPreferencesKey("displayName")
 internal val sectionsKey = stringSetPreferencesKey("hiddenSections")
@@ -51,6 +62,10 @@ internal val defaultGridKey = booleanPreferencesKey("defaultLibraryGrid")
 internal val showCodecBadgeKey = booleanPreferencesKey("showCodecBadge")
 internal val showFileSizeKey = booleanPreferencesKey("showFileSize")
 internal val confirmDeleteKey = booleanPreferencesKey("confirmDelete")
+
+internal enum class GlassStyle(val label: String) {
+    Liquid("Liquid Glass"), Frosted("Frosted Glass"),
+}
 
 internal enum class GlassIntensity(val label: String, val tint: Float, val backdrop: Float) {
     Subtle("Subtle", .65f, .45f),
@@ -95,9 +110,13 @@ internal data class TronixPrefs(
     val amoled: Boolean = false,
     val dynamic: Boolean = true,
     val reduceMotion: Boolean = false,
+    val glassStyle: GlassStyle = GlassStyle.Liquid,
+    val transparency: Float = .55f,
     val glass: GlassIntensity = GlassIntensity.Balanced,
     val density: InterfaceDensity = InterfaceDensity.Comfortable,
     val accentTheme: AccentTheme = AccentTheme.Lavender,
+    val glowLevel: Float = 1f,
+    val glowPeriod: Int = 11000,
     val drift: Boolean = false,
     val displayName: String = "",
     val hidden: Set<String> = emptySet(),
@@ -179,6 +198,32 @@ internal fun <T> AppearanceChoices(
                         selectedBorderWidth = Dp.Hairline,
                     ),
                 )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SegmentBar(labels: List<String>, selected: Int, enabled: Boolean = true, select: (Int) -> Unit) {
+    val tick = rememberTick()
+    val accent = MaterialTheme.colorScheme.primary
+    val position = animateFloatAsState(selected.toFloat(),
+        if (LocalMotion.current) spring(dampingRatio = .83f, stiffness = 510f) else snap(),
+        label = "Selection")
+    BoxWithConstraints(Modifier.fillMaxWidth().background(Color.White.copy(.055f), RoundedCornerShape(20.dp))
+        .padding(3.dp)) {
+        val segment = maxWidth / labels.size
+        Box(Modifier.offset { IntOffset((position.value * segment.toPx()).toInt(), 0) }
+            .width(segment).height(44.dp).background(accent.copy(.22f), RoundedCornerShape(17.dp)))
+        Row(Modifier.selectableGroup()) {
+            labels.forEachIndexed { index, label ->
+                val active = selected == index
+                Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(17.dp))
+                    .selectable(active, enabled = enabled, role = Role.Tab) { if (!active) tick(); select(index) },
+                    contentAlignment = Alignment.Center) {
+                    Text(label, color = if (!enabled) Muted else if (active) accent else Color.White.copy(.75f),
+                        fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
             }
         }
     }

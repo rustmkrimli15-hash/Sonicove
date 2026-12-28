@@ -2,7 +2,6 @@ package com.tronix.app.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.os.Build
 import android.util.LruCache
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -16,7 +15,6 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,7 +33,7 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal data class PlayerArtwork(val image: ImageBitmap, val tint: Color, val backdrop: ImageBitmap?)
+internal data class PlayerArtwork(val image: ImageBitmap, val tint: Color, val companion: Color, val detail: Color, val backdrop: ImageBitmap)
 
 private data class CoverKey(val path: String, val edited: Long, val size: Long, val pixels: Int)
 private val covers = object : LruCache<CoverKey, Bitmap>(8 * 1024 * 1024) {
@@ -46,19 +44,19 @@ private val covers = object : LruCache<CoverKey, Bitmap>(8 * 1024 * 1024) {
 @Composable
 internal fun rememberPlayerArtwork(sound: Sound?): PlayerArtwork? {
     val context = LocalContext.current
-    val pixels = with(LocalDensity.current) { 294.dp.roundToPx().coerceIn(256, 1200) }
-    return key(sound?.id, sound?.art, pixels) {
-        val artwork by produceState<PlayerArtwork?>(null) {
-            val path = sound?.art ?: return@produceState
-            value = withContext(Dispatchers.IO) {
-                decodeCover(File(context.filesDir, path), pixels)?.let { bitmap ->
-                    val backdrop = if (Build.VERSION.SDK_INT >= 31) softBackdrop(bitmap) else null
-                    PlayerArtwork(bitmap.asImageBitmap(), artworkTint(bitmap), backdrop)
-                }
+    val pixels = with(LocalDensity.current) { 328.dp.roundToPx().coerceIn(256, 1200) }
+    // Keep the previous artwork until the next decoding job has finished.
+    val path = sound?.art
+    val artwork by produceState<PlayerArtwork?>(null, sound?.id, path, pixels) {
+        value = if (path == null) null else withContext(Dispatchers.IO) {
+            decodeCover(File(context.filesDir, path), pixels)?.let { bitmap ->
+                val backdrop = softBackdrop(bitmap)
+                val (primary, companion, detail) = artworkPalette(bitmap)
+                PlayerArtwork(bitmap.asImageBitmap(), primary, companion, detail, backdrop)
             }
         }
-        artwork
     }
+    return artwork
 }
 
 internal fun decodeCover(file: File, pixels: Int): Bitmap? {
@@ -105,7 +103,8 @@ private fun softBackdrop(cover: Bitmap): ImageBitmap {
     return Bitmap.createBitmap(soft, side, side, Bitmap.Config.ARGB_8888).asImageBitmap()
 }
 
-private fun artworkTint(bitmap: Bitmap): Color {
+private fun artworkPalette(bitmap: Bitmap): Triple<Color, Color, Color> {
+    val lower = IntArray(24)
     val counts = IntArray(24)
     val hsv = FloatArray(3)
     for (y in 0 until bitmap.height step maxOf(bitmap.height / 24, 1)) {
@@ -113,13 +112,24 @@ private fun artworkTint(bitmap: Bitmap): Color {
             val pixel = bitmap[x, y]
             android.graphics.Color.colorToHSV(pixel, hsv)
             if (android.graphics.Color.alpha(pixel) > 127 && hsv[1] > .18f && hsv[2] > .15f) {
-                counts[(hsv[0] / 15).toInt().coerceIn(0, 23)]++
+                val bin = (hsv[0] / 15).toInt().coerceIn(0, 23)
+                counts[bin]++
+                if (y > bitmap.height / 2) lower[bin]++
             }
         }
     }
     val bin = counts.indices.maxBy { counts[it] }
-    if (counts[bin] == 0) return Violet
-    return Color(android.graphics.Color.HSVToColor(floatArrayOf(bin * 15f + 7f, .38f, .98f)))
+    if (counts[bin] == 0) return Triple(Violet, Color(0xFF90CFFB), Color(0xFFEE98C2))
+    // Prefer a second hue from the image, excluding near-duplicates around the hue wheel.
+    val second = counts.indices.filter { kotlin.math.abs(it - bin) in 3..21 }.maxBy { counts[it] }
+    val other = if (counts[second] * 16 >= counts[bin]) second else (bin + 4) % 24
+    fun hue(index: Int, saturation: Float) =
+        Color(android.graphics.Color.HSVToColor(floatArrayOf(index * 15f + 7f, saturation, .98f)))
+    val detail = counts.indices.filter {
+        kotlin.math.abs(it - bin) in 3..21 && kotlin.math.abs(it - other) in 3..21
+    }.maxBy { counts[it] + lower[it] * 2 }
+    val last = if (counts[detail] * 32 >= counts[bin]) detail else (bin + 21) % 24
+    return Triple(hue(bin, .40f), hue(other, .55f), hue(last, .48f))
 }
 
 @Composable
@@ -130,7 +140,7 @@ internal fun ArtworkImage(image: ImageBitmap?, radius: Dp, modifier: Modifier = 
     ) {
         Crossfade(
             targetState = image,
-            animationSpec = tween(240),
+            animationSpec = tween(if (LocalMotion.current) 390 else 0),
             label = "Artwork crossfade",
         ) { current ->
             if (current != null) {

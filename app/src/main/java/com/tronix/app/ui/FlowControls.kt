@@ -42,13 +42,17 @@ internal fun AudioOptions(app: Tronix, prefs: TronixPrefs) {
             FilterChip(value == levels.joinToString(","), { save(eqKey, value) }, { Text(preset.substringBefore(':')) })
         }
     }
+    val accent = MaterialTheme.colorScheme.primary
     listOf("60 Hz","230 Hz","910 Hz","3.6 kHz","14 kHz").forEachIndexed { i, hz ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(hz, Modifier.width(68.dp), fontSize = 13.sp)
             Slider(levels[i].toFloat(), { v -> levels = levels.toMutableList().apply { set(i, Math.round(v)) } },
                 Modifier.weight(1f), valueRange = -10f..10f, steps = 19,
+                colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent.copy(.78f),
+                    inactiveTrackColor = Color.White.copy(.12f), inactiveTickColor = Color.White.copy(.28f)),
                 onValueChangeFinished = { save(eqKey, levels.joinToString(",")) })
-            Text("${levels[i]} dB", fontSize = 12.sp)
+            Text("${levels[i]} dB", Modifier.width(56.dp), fontSize = 12.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.End, color = if (levels[i] == 0) Muted else accent)
         }
     }
     var name by remember { mutableStateOf("") }

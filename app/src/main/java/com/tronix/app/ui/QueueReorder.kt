@@ -1,0 +1,126 @@
+package com.tronix.app.ui
+
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.media3.common.MediaItem
+import kotlinx.coroutines.delay
+
+/** Preview a move using actual row positions, including section headers and scaled text.
+ * Original indices distinguish repeated sounds. Commit only on release. */
+@Composable
+internal fun ReorderableQueue(
+    queue: List<MediaItem>,
+    move: (Int, Int) -> Unit,
+    row: @Composable (Int, MediaItem, Modifier) -> Unit,
+) {
+    val state = rememberLazyListState()
+    val motion = LocalMotion.current
+    val tick = rememberTick()
+    val edge = with(LocalDensity.current) { 42.dp.toPx() }
+    val order = remember(queue) { queue.indices.toList().toMutableStateList() }
+    var lifted by remember(queue) { mutableIntStateOf(-1) }
+    var center by remember { mutableFloatStateOf(0f) }
+    fun updateTarget() {
+        val from = order.indexOf(lifted)
+        val visible = state.layoutInfo.visibleItemsInfo
+        val item = visible.firstOrNull { it.key == lifted } ?: return
+        val target = visible.minByOrNull { kotlin.math.abs(center - it.offset - it.size / 2f) } ?: return
+        if (item.index == from && target.index != from && target.index in order.indices) {
+            order.add(target.index, order.removeAt(from))
+            tick()
+        }
+    }
+    LaunchedEffect(lifted, queue) {
+        while (lifted >= 0) {
+            val end = state.layoutInfo.viewportEndOffset
+            val scroll = when {
+                center < edge -> (center - edge) * .2f
+                center > end - edge -> (center - end + edge) * .2f
+                else -> 0f
+            }
+            if (scroll != 0f) state.scrollBy(scroll)
+            updateTarget()
+            delay(16)
+        }
+    }
+    LazyColumn(state = state, modifier = Modifier.floatingEdge(), contentPadding = PaddingValues(bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        itemsIndexed(order, key = { _, original -> original }) { _, i ->
+            val dragging = lifted == i
+            val grip = Modifier.pointerInput(queue, i) {
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        val item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == i }
+                        if (item != null) {
+                            center = item.offset + item.size / 2f
+                            lifted = i
+                            tick()
+                        }
+                    },
+                    onDragCancel = {
+                        order.sort()
+                        lifted = -1
+                    },
+                    onDragEnd = {
+                        val to = order.indexOf(i)
+                        lifted = -1
+                        order.sort()
+                        if (to >= 0 && to != i) move(i, to)
+                    },
+                ) { change, dy ->
+                    change.consume()
+                    center = (center + dy).coerceIn(0f, state.layoutInfo.viewportEndOffset.toFloat())
+                    updateTarget()
+                }
+            }
+            val placement = when {
+                dragging -> Modifier.zIndex(1f).graphicsLayer {
+                    val item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == i }
+                    if (item != null) translationY = center - item.offset - item.size / 2f
+                    if (motion) {
+                        scaleX = .98f
+                        scaleY = .98f
+                    }
+                }
+                motion -> Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+                else -> Modifier
+            }
+            Column(placement.padding(vertical = 1.dp)) { row(i, queue[i], grip) }
+        }
+    }
+}
+
+@Composable
+internal fun QueueActions(index: Int, last: Int, move: (Int) -> Unit, remove: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Action(Icons.Rounded.MoreVert, "Queue actions") { open = true }
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem(text = { Text("Move up") }, enabled = index > 0,
+                onClick = { open = false; move(index - 1) })
+            DropdownMenuItem(text = { Text("Move down") }, enabled = index < last,
+                onClick = { open = false; move(index + 1) })
+            DropdownMenuItem(text = { Text("Remove from queue") }, onClick = { open = false; remove() })
+        }
+    }
+}

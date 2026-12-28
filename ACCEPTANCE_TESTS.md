@@ -1,5 +1,19 @@
 # Acceptance tests
 
+## Sonicove 0.8.0 UI preview
+
+- Built the debug APK and instrumentation APK. All 6 JVM tests passed. Android lint reported 0 errors and 16 warnings. ZIP integrity and signature checks passed. The APK identifies as Sonicove 0.8.0 (15), package `com.tronix.app`, launcher `.MainActivity`, with the same debug certificate as 0.7.0. Installing the final APK over 0.7.0 succeeded on a temporary Android 15 x86_64 emulator.
+- After restarting an interrupted emulator run, all 6 PlayerChromeTest cases passed at 392 × 850. The new test uses ten tracks, scrolls the last row above the mini-player, taps the last row's menu, opens Now Playing and Effects, checks Trim, Effects and Export, then moves a queue row while preserving the current track. The settings test verifies Frosted Glass and 80% transparency in DataStore and checks style, intensity and density after activity recreation.
+- A smaller 360 × 780 run at 130% font size during development exposed cramped queue actions and a drag targeting the wrong row. After using the row menu and track-specific handles, the small-screen test passed. Both lines of the title, playback controls and all four dock labels fit. On the final build, visual checks covered the Library fade and end gap, Liquid Glass and Frosted Glass, and moving artwork colors in Now Playing. No physical-device frame pacing or haptics measurements were made.
+- All 10 FoundationTest cases passed, including local imports, backup, rendering and extractor startup. No live TikTok import was attempted. The natural queue boundaries test passed. The finite two-repeat test failed in the combined run, passed in isolation, then failed again after playing other media. It continued past two repeats with the loop counters cleared. The 0.7.0 APK also reproduced the failure after playing another track. The playback service is unchanged in this UI update.
+
+## Sonicove 0.7.0 UI preview
+
+- The debug APK built successfully. All six JVM tests passed. Android lint reported 0 errors and 18 warnings, including two suggestions to defer reading animation offsets until layout.
+- APK inspection confirmed version 0.7.0 (14), package `com.tronix.app`, launcher `.MainActivity`, and the same verified signing certificate as 0.6.6. Installation over 0.6.6 succeeded on a temporary Android 15 x86_64 emulator at 392 × 850.
+- The first UI run missed two Appearance controls after fixed-distance swipes. After scrolling the Settings viewport to the required controls, all five PlayerChromeTest tests passed in the final run. Coverage included settings persistence, library and playlist actions, quick search and tab restoration, gestures and scrubbing, end-of-queue replay, Play/Pause after preview, live speed and pitch, and restoration of playback parameters.
+- Visual checks covered Home mosaics with test covers, Now Playing, the mini-player, the keyboard and expanded search, the Settings menu, the live Appearance sample, glow controls, and editor sliders. Physical-device frame pacing and haptics remain unverified. These UI checks did not test extractor startup or a live TikTok import.
+
 ## Tronix 0.3.1 launcher fix
 
 The 0.3.0 APK had a malformed launcher category (`android:intent.category.LAUNCHER`), so Android installed the package without registering an app-drawer launch target. The 0.3.1 manifest uses `android.intent.category.LAUNCHER`. Android `aapt dump badging` reports `com.tronix.app.MainActivity` as the launchable activity, and `apksigner verify` passes with the Android debug signer. The five JVM tests and lint completed successfully. No device or emulator was connected for an install/launch check. This verifies launcher metadata only; it does not test extractor startup or a live TikTok import.

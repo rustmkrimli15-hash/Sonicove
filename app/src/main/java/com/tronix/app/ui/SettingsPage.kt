@@ -3,6 +3,11 @@ package com.tronix.app.ui
 import android.content.Intent
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +24,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.datastore.preferences.core.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -45,6 +52,7 @@ internal fun SettingsPage(
     sounds: List<Sound>,
     player: MediaController?,
     visible: Boolean,
+    current: Sound?,
     motion: Boolean,
     openImports: () -> Unit,
     onRequestNotifications: () -> Unit,
@@ -67,13 +75,14 @@ internal fun SettingsPage(
         scope.launch { app.settings.edit { it[key] = value } }
     }
 
+    val tick = rememberTick()
     var destination by rememberSaveable { mutableStateOf("") }
     androidx.activity.compose.BackHandler(visible && destination.isNotEmpty()) { destination = "" }
     AnimatedContent(destination, transitionSpec = {
         if (!motion) EnterTransition.None togetherWith ExitTransition.None
         else {
             val direction = if (targetState.isEmpty()) -1 else 1
-            (slideInHorizontally(tween(310)) { direction * it / 5 } + fadeIn(tween(230)))
+            (slideInHorizontally(tween(255)) { direction * it / 5 } + fadeIn(tween(230)))
                 .togetherWith(slideOutHorizontally(tween(200)) { -direction * it / 8 } + fadeOut(tween(150)))
         }
     }, label = "Settings navigation") { page ->
@@ -90,7 +99,7 @@ internal fun SettingsPage(
                 Triple(Icons.Rounded.LibraryMusic, "Library", "Layout, sorting and listening stats"),
                 Triple(Icons.Rounded.Download, "Downloads & imports", "Import history and notifications"),
                 Triple(Icons.Rounded.Storage, "Storage & backup", "Cache, backup and restore"),
-                Triple(Icons.Rounded.Info, "About Sonicove", "Version 0.6.6 · What’s new"),
+                Triple(Icons.Rounded.Info, "About Sonicove", "Version 0.8.0 · What’s new"),
             )
             for (group in sections.chunked(3)) {
                 GlassCard(Modifier.fillMaxWidth()) {
@@ -98,8 +107,8 @@ internal fun SettingsPage(
                         group.forEachIndexed { index, (icon, name, detail) ->
                             if (index > 0) HorizontalDivider(Modifier.padding(start = 68.dp), color = Color.White.copy(.07f))
                             ListItem(
-                                modifier = Modifier.clickable { destination = name },
-                                leadingContent = { IconBadge(icon, accent) },
+                                modifier = Modifier.clickable { tick(); destination = name },
+                                leadingContent = { IconBadge(icon, sectionColor(name)) },
                                 headlineContent = { Text(name, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) },
                                 supportingContent = { Text(detail, color = Muted, fontSize = 13.sp) },
                                 trailingContent = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) },
@@ -111,138 +120,198 @@ internal fun SettingsPage(
             }
         } else {
             TextButton(onClick = { destination = "" }) { Text("‹  Settings") }
-            Title(page)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val icon = when (page) {
+                    "Appearance" -> Icons.Rounded.Palette
+                    "Playback" -> Icons.Rounded.GraphicEq
+                    "Library" -> Icons.Rounded.LibraryMusic
+                    "Downloads & imports" -> Icons.Rounded.Download
+                    "Storage & backup" -> Icons.Rounded.Storage
+                    else -> Icons.Rounded.Info
+                }
+                IconBadge(icon, sectionColor(page))
+                Spacer(Modifier.width(12.dp))
+                Text(page, style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.padding(vertical = 10.dp))
+            }
         }
         if (page == "Appearance") {
-            var name by rememberSaveable { mutableStateOf(prefs.displayName) }
-            OutlinedTextField(name, { name = it.take(32) }, label = { Text("Home display name") },
-                singleLine = true, trailingIcon = { TextButton(onClick = { update(nameKey, name.trim()) }) { Text("Save") } })
-            Label("Show on Home")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (section in listOf("Playlists", "Recently played", "Recently added", "Favourites")) {
-                    FilterChip(section !in prefs.hidden, {
-                        update(sectionsKey, if (section in prefs.hidden) prefs.hidden - section else prefs.hidden + section)
-                    }, { Text(section) })
+            var tab by rememberSaveable { mutableIntStateOf(0) }
+            var transparency by remember(prefs.transparency) { mutableFloatStateOf(prefs.transparency) }
+            SegmentBar(listOf("Colors", "Motion", "Layout", "Home"), tab) { tab = it }
+            if (tab != 3) {
+                Label("Live preview")
+                CompositionLocalProvider(LocalAppearance provides prefs.copy(transparency = transparency)) {
+                    AppearanceSample(prefs, current, accent, visible && motion)
                 }
             }
-
-        // APPEARANCE
-        SectionLabel("Appearance")
-        GlassCard(Modifier.fillMaxWidth(), radius = 22.dp, accent = accent) {
-            Column(Modifier.padding(vertical = 4.dp)) {
-                ToggleRow(
-                    icon = Icons.Rounded.DarkMode,
-                    title = "AMOLED black",
-                    subtitle = "Pure black background for OLED screens",
-                    checked = prefs.amoled,
-                    accent = accent,
-                    onCheckedChange = { update(amoledKey, it) },
-                )
-                SettingsDivider()
-                ToggleRow(
-                    icon = Icons.Rounded.Palette,
-                    title = "Artwork colors",
-                    subtitle = "Adapt accent color to current cover art",
-                    checked = prefs.dynamic,
-                    accent = accent,
-                    onCheckedChange = { update(dynamicKey, it) },
-                )
-                SettingsDivider()
-                ToggleRow(
-                    icon = Icons.Rounded.BlurOn,
-                    title = "Ambient glow",
-                    subtitle = "Soft radial lighting behind player & cards",
-                    checked = prefs.ambientGlow,
-                    accent = accent,
-                    onCheckedChange = { update(ambientGlowKey, it) },
-                )
-                SettingsDivider()
-                ToggleRow(
-                    icon = Icons.Rounded.Waves,
-                    title = "Animated glow",
-                    subtitle = "Slow movement with Ambient glow enabled. Paused in AMOLED or Reduce motion.",
-                    checked = prefs.drift,
-                    accent = accent,
-                    onCheckedChange = { update(driftKey, it) },
-                )
-                SettingsDivider()
-                ToggleRow(
-                    icon = Icons.Rounded.MotionPhotosOff,
-                    title = "Reduce motion",
-                    subtitle = "Simplify player transitions and gestures",
-                    checked = prefs.reduceMotion,
-                    accent = accent,
-                    onCheckedChange = { update(motionKey, it) },
-                )
-            }
-        }
-
-        GlassCard(Modifier.fillMaxWidth(), radius = 22.dp, accent = accent) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Text(
-                    "Accent theme",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    AccentTheme.entries.forEach { theme ->
-                        val active = prefs.accentTheme == theme
-                        Column(
-                            Modifier.weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { update(accentThemeKey, theme.name) }
-                                .padding(vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(
-                                Modifier.size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(theme.color)
-                                    .then(
-                                        if (active) Modifier.border(2.dp, Color.White, CircleShape)
-                                        else Modifier
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (active) {
-                                    Icon(
-                                        Icons.Rounded.Check,
-                                        null,
-                                        tint = theme.onColor,
-                                        modifier = Modifier.size(18.dp),
+            key(tab) {
+                Column(Modifier.reveal(lift = 6), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    when (tab) {
+                        0 -> {
+                            GlassCard(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                                    AppearanceChoices("Player glass", GlassStyle.entries, prefs.glassStyle, { it.label }) {
+                                        update(glassStyleKey, it.name)
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Transparency", style = MaterialTheme.typography.titleSmall)
+                                        Text("%.0f%%".format(transparency * 100), color = accent)
+                                    }
+                                    Slider(transparency, { transparency = it },
+                                        modifier = Modifier.semantics { contentDescription = "Player transparency" },
+                                        onValueChangeFinished = { update(transparencyKey, transparency) })
+                                    AppearanceChoices("Glass intensity", GlassIntensity.entries, prefs.glass, { it.label }) { choice ->
+                                        update(glassKey, choice.name)
+                                    }
+                                }
+                            }
+                            GlassCard(Modifier.fillMaxWidth(), radius = 22.dp, accent = accent) {
+                                Column(Modifier.padding(vertical = 4.dp)) {
+                                    ToggleRow(
+                                        icon = Icons.Rounded.DarkMode,
+                                        title = "AMOLED black",
+                                        subtitle = "Pure black background for OLED screens",
+                                        checked = prefs.amoled,
+                                        accent = accent,
+                                        onCheckedChange = { update(amoledKey, it) },
+                                    )
+                                    SettingsDivider()
+                                    ToggleRow(
+                                        icon = Icons.Rounded.Palette,
+                                        title = "Artwork colors",
+                                        subtitle = "Adapt accent color to current cover art",
+                                        checked = prefs.dynamic,
+                                        accent = accent,
+                                        onCheckedChange = { update(dynamicKey, it) },
                                     )
                                 }
                             }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                theme.label,
-                                fontSize = 11.sp,
-                                color = if (active) Color.White else Muted,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1,
-                            )
+                            GlassCard(Modifier.fillMaxWidth(), radius = 22.dp, accent = accent) {
+                                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                    Text(
+                                        "Accent theme",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(bottom = 8.dp),
+                                    )
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        AccentTheme.entries.forEach { theme ->
+                                            val active = prefs.accentTheme == theme
+                                            Column(
+                                                Modifier.weight(1f)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .clickable { update(accentThemeKey, theme.name) }
+                                                    .padding(vertical = 4.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                            ) {
+                                                Box(
+                                                    Modifier.size(34.dp)
+                                                        .clip(CircleShape)
+                                                        .background(theme.color)
+                                                        .then(
+                                                            if (active) Modifier.border(2.dp, Color.White, CircleShape)
+                                                            else Modifier
+                                                        ),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    if (active) {
+                                                        Icon(
+                                                            Icons.Rounded.Check,
+                                                            null,
+                                                            tint = theme.onColor,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(Modifier.height(4.dp))
+                                                Text(
+                                                    theme.label,
+                                                    fontSize = 11.sp,
+                                                    color = if (active) Color.White else Muted,
+                                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        1 -> {
+                            GlassCard(Modifier.fillMaxWidth(), radius = 22.dp, accent = accent) {
+                                Column(Modifier.padding(vertical = 4.dp)) {
+                                    ToggleRow(
+                                        icon = Icons.Rounded.BlurOn,
+                                        title = "Ambient glow",
+                                        subtitle = "Soft radial lighting behind player & cards",
+                                        checked = prefs.ambientGlow,
+                                        accent = accent,
+                                        onCheckedChange = { update(ambientGlowKey, it) },
+                                    )
+                                    SettingsDivider()
+                                    ToggleRow(
+                                        icon = Icons.Rounded.Waves,
+                                        title = "Animated glow",
+                                        subtitle = "Move the background light. Paused in AMOLED or Reduce motion.",
+                                        checked = prefs.drift,
+                                        accent = accent,
+                                        onCheckedChange = { update(driftKey, it) },
+                                    )
+                                    SettingsDivider()
+                                    ToggleRow(
+                                        icon = Icons.Rounded.MotionPhotosOff,
+                                        title = "Reduce motion",
+                                        subtitle = "Simplify player transitions and gestures",
+                                        checked = prefs.reduceMotion,
+                                        accent = accent,
+                                        onCheckedChange = { update(motionKey, it) },
+                                    )
+                                }
+                            }
+                            if (prefs.ambientGlow && !prefs.amoled) {
+                                AppearanceChoices("Glow intensity", listOf(.6f, 1f, 1.35f), prefs.glowLevel,
+                                    { when (it) { .6f -> "Low"; 1f -> "Medium"; else -> "High" } }
+                                ) { update(glowLevelKey, it) }
+                                if (prefs.drift && motion) {
+                                    AppearanceChoices("Glow speed", listOf(18000, 11000, 7000), prefs.glowPeriod,
+                                        { when (it) { 18000 -> "Slow"; 11000 -> "Steady"; else -> "Fast" } }
+                                    ) { update(glowPeriodKey, it) }
+                                }
+                            }
+                        }
+                        2 -> {
+                            GlassCard(Modifier.fillMaxWidth(), radius = 22.dp, accent = accent) {
+                                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                    AppearanceChoices("Interface density", InterfaceDensity.entries, prefs.density, { it.label }) { choice ->
+                                        update(densityKey, choice.name)
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    AppearanceChoices("Artwork corners", CoverStyle.entries, prefs.coverStyle, { it.label }) { choice ->
+                                        update(coverStyleKey, choice.name)
+                                    }
+                                }
+                            }
+                        }
+                        3 -> {
+                            var name by rememberSaveable { mutableStateOf(prefs.displayName) }
+                            OutlinedTextField(name, { name = it.take(32) }, label = { Text("Home display name") },
+                                singleLine = true, trailingIcon = { TextButton(onClick = { update(nameKey, name.trim()) }) { Text("Save") } })
+                            Label("Show on Home")
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                for (section in listOf("Playlists", "Recently played", "Recently added", "Favourites")) {
+                                    FilterChip(section !in prefs.hidden, {
+                                        update(sectionsKey, if (section in prefs.hidden) prefs.hidden - section else prefs.hidden + section)
+                                    }, { Text(section) })
+                                }
+                            }
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                AppearanceChoices("Glass intensity", GlassIntensity.entries, prefs.glass, { it.label }) { choice ->
-                    update(glassKey, choice.name)
-                }
-                Spacer(Modifier.height(4.dp))
-                AppearanceChoices("Interface density", InterfaceDensity.entries, prefs.density, { it.label }) { choice ->
-                    update(densityKey, choice.name)
-                }
-                Spacer(Modifier.height(4.dp))
-                AppearanceChoices("Artwork corners", CoverStyle.entries, prefs.coverStyle, { it.label }) { choice ->
-                    update(coverStyleKey, choice.name)
-                }
             }
-        }
-
         }
         if (page == "Playback") {
         AudioOptions(app, prefs)
@@ -479,33 +548,35 @@ internal fun SettingsPage(
 
         }
         if (page == "About Sonicove") {
-        GlassCard(Modifier.fillMaxWidth(), radius = 22.dp, accent = accent) {
-            Column(Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconBadge(Icons.Rounded.GraphicEq, accent)
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text("Sonicove 0.6.6", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        Text(
-                            "Liquid glass UI · Offline-first sound library",
-                            color = Muted,
-                            fontSize = 12.sp,
-                        )
-                    }
-                }
+            Column(Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                androidx.compose.foundation.Image(
+                    androidx.compose.ui.res.painterResource(com.tronix.app.R.drawable.tronix_icon),
+                    null, Modifier.size(76.dp).clip(RoundedCornerShape(21.dp)))
+                Text("Sonicove 0.8.0", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("Offline sound library", color = Muted, fontSize = 13.sp)
             }
-        }
         SectionLabel("What’s new")
         for ((version, notes) in listOf(
+            "0.8.0" to "Choose Liquid Glass or Frosted Glass and adjust player transparency. Swipe through tracks, open Effects directly and switch between Trim, Effects and Export in the editor. Home, playlists and the queue have a fresh layout.",
+            "0.7.0" to "Artwork now colors the player and moving glow. Adjust glow speed and intensity in Appearance. Home adds playlist collages, Search expands from the navigation bar, and the editor shows live slider values.",
             "0.6.6" to "Play and Pause respond without scrolling. Speed and pitch update as you move the sliders during preview. Settings now include more playback choices, library totals and storage details.",
             "0.6.5" to "A stronger animated glow, grouped Settings pages, sliding navigation and playback fixes when leaving the editor.",
             "0.6.1" to "Tronix became Sonicove with a new wave and sun icon.",
             "0.6.0" to "Animated ambient glow and more ways to customize Home and playback.",
         )) {
+            var expanded by rememberSaveable(version) { mutableStateOf(version == "0.8.0") }
             GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(version, color = accent, fontWeight = FontWeight.Bold)
-                    Text(notes, color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+                Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(version, Modifier.weight(1f), color = accent, fontWeight = FontWeight.Bold)
+                        Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+                    }
+                    AnimatedVisibility(expanded,
+                        enter = if (motion) expandVertically(tween(200)) + fadeIn() else EnterTransition.None,
+                        exit = if (motion) shrinkVertically(tween(170)) + fadeOut() else ExitTransition.None) {
+                        Text(notes, Modifier.padding(top = 8.dp), color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+                    }
                 }
             }
         }
@@ -550,16 +621,52 @@ private fun ToggleRow(
     accent: Color,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    val tick = rememberTick()
+    val scale by animateFloatAsState(if (checked) 1f else .91f,
+        if (LocalMotion.current) spring(dampingRatio = .56f, stiffness = 520f) else snap(), label = "Switch")
     ListItem(
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         leadingContent = { IconBadge(icon, accent) },
         headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
         supportingContent = { Text(subtitle, color = Muted, fontSize = 12.sp) },
-        trailingContent = { Switch(checked = checked, onCheckedChange = onCheckedChange) },
+        trailingContent = { Switch(checked = checked, onCheckedChange = { tick(); onCheckedChange(it) },
+            modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
+            thumbContent = if (checked) { { Icon(Icons.Rounded.Check, null, Modifier.size(15.dp)) } } else null) },
     )
 }
 
 private fun dirSize(dir: File): Long {
     if (!dir.exists()) return 0L
     return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+}
+
+private fun sectionColor(page: String) = when (page) {
+    "Appearance" -> Color(0xFFCBABFF)
+    "Playback" -> Color(0xFFFFB88E)
+    "Library" -> Color(0xFF8FE5C4)
+    "Downloads & imports" -> Color(0xFF91CCFF)
+    "Storage & backup" -> Color(0xFFFFD483)
+    else -> Color(0xFFFFA9C4)
+}
+
+@Composable
+private fun AppearanceSample(prefs: TronixPrefs, sound: Sound?, accent: Color, motion: Boolean) {
+    val playing = LocalPlayingId.current != null
+    GlassSurface(Modifier.fillMaxWidth(), 22.dp, accent, if (prefs.amoled) Color.Black else Obsidian,
+        playerSurface = true, playing = playing, motion = motion) {
+        Row(Modifier.fillMaxWidth().heightIn(min = prefs.density.miniHeight.dp).padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            val cover = Modifier.size(prefs.density.rowArtwork.dp)
+            if (sound?.art != null) Cover(sound, cover, prefs.coverStyle.miniRadius)
+            else Box(cover.background(accent.copy(.22f), RoundedCornerShape(prefs.coverStyle.miniRadius.dp)),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.GraphicEq, null, tint = accent)
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                Text(sound?.title ?: "Sonicove", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(prefs.density.label + " · " + prefs.coverStyle.label, fontSize = 12.sp, color = Muted)
+            }
+            if (playing) PlayingBars(accent, motion) else Icon(Icons.Rounded.PlayArrow, null, tint = accent)
+        }
+    }
 }

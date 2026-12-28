@@ -1,6 +1,18 @@
 package com.tronix.app.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -12,16 +24,14 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.basicMarquee
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.animation.core.*
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.nestedscroll.*
 import kotlin.math.*
 import androidx.compose.foundation.Image
@@ -45,9 +55,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -106,6 +114,10 @@ internal fun PlayerChrome(
     close: () -> Unit,
     navigate: (String) -> Unit,
     search: () -> Unit,
+    searching: Boolean,
+    query: String,
+    onQuery: (String) -> Unit,
+    exitSearch: () -> Unit,
     toggle: () -> Unit,
     like: () -> Unit,
     edit: () -> Unit,
@@ -113,9 +125,18 @@ internal fun PlayerChrome(
     onSetLoop: (Int) -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val tick = rememberTick()
     val glass = prefs.glass
-    val spacing = prefs.density
     val expanded = page == "Player"
+    val glowStrength = prefs.glowLevel * glass.tint
+    var direction by remember { mutableIntStateOf(1) }
+    val miniDrag = remember(sound?.id, expanded) { mutableFloatStateOf(0f) }
+    val swipeOffset = animateFloatAsState(if (motion) miniDrag.floatValue else 0f,
+        if (motion) spring(dampingRatio = .82f, stiffness = 640f) else snap(), label = "Track swipe")
+    val breathe = if (expanded && motion && playing) rememberInfiniteTransition(label = "Artwork")
+        .animateFloat(1f, 1.023f, infiniteRepeatable(tween(3300, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse), label = "Artwork breath") else null
+    val spacing = prefs.density
     val target = if (expanded) 1f else 0f
     val expansion = remember { Animatable(target) }
     val scroll = rememberScrollState()
@@ -123,7 +144,8 @@ internal fun PlayerChrome(
     val mini = sound != null && basePage != "Editor"
     val latestClose by rememberUpdatedState(close)
     val bottomGap = spacing.gap.dp
-    val miniHeight = spacing.miniHeight.dp
+    val fontScale = LocalDensity.current.fontScale
+    val miniHeight = maxOf(spacing.miniHeight.dp, (38f * fontScale + 16f).dp)
     val navHeight = spacing.navHeight.dp
     val miniAppear by animateFloatAsState(
         targetValue = if (mini || expanded) 1f else 0f,
@@ -147,12 +169,14 @@ internal fun PlayerChrome(
 
     Box(Modifier.fillMaxSize().background(background)) {
         if (prefs.ambientGlow && !prefs.amoled)
-            AmbientLight(accent, glass.tint, prefs.drift && motion && !expanded)
+            AmbientLight(accent, glowStrength, prefs.drift && motion && !expanded, prefs.glowPeriod, playing)
 
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().clipToBounds()) {
             val width = maxWidth
             val height = maxHeight
-            val cover = minOf((width - 88.dp).coerceAtLeast(1.dp), ((height - 472.dp).coerceIn(height * .28f, height * .42f)).coerceAtLeast(1.dp), 310.dp)
+            // Leave space for two title lines, transport and dock even at larger type sizes.
+            val controlsHeight = 390.dp + (96f * fontScale).dp
+            val cover = minOf(width - 68.dp, height - controlsHeight, 350.dp).coerceAtLeast(80.dp)
             val miniBottom = (height - bottomGap - if (nav) navHeight + bottomGap else 0.dp)
                 .coerceAtLeast(0.dp)
             val miniTop = (miniBottom - miniHeight).coerceAtLeast(0.dp)
@@ -169,13 +193,18 @@ internal fun PlayerChrome(
                     dragging = false
                     if (morph) expansion.animateTo(
                         target,
-                        spring(dampingRatio = .86f, stiffness = 380f, visibilityThreshold = .002f),
+                        spring(dampingRatio = .92f, stiffness = 330f, visibilityThreshold = .002f),
                     )
                     else expansion.snapTo(target)
                 }
             }
-            val progress = if (morph) (drag?.let { 1f - it / travel } ?: expansion.value).coerceIn(0f, 1f)
-                else target
+            // When scrolled all the way up, let the pane follow a downward pull as well as
+            // a header drag. Keep controls mounted until release so the scroll isn't cancelled.
+            var bodyPull by remember(expanded, travel) { mutableFloatStateOf(0f) }
+            val follow by animateFloatAsState(if (morph) bodyPull else 0f,
+                if (morph) spring(dampingRatio = .92f, stiffness = 720f) else snap(), label = "Player pull")
+            val progress = if (morph) (drag?.let { 1f - it / travel }
+                ?: (expansion.value - follow.coerceAtMost(.13f))).coerceIn(0f, 1f) else target
             val showPlayer = expanded || progress > 0f
             LaunchedEffect(showPlayer) { if (!showPlayer) scroll.scrollTo(0) }
 
@@ -195,12 +224,14 @@ internal fun PlayerChrome(
             )
 
             Column(
-                Modifier.fillMaxSize().then(if (expanded) Modifier.clearAndSetSemantics {} else Modifier),
+                Modifier.fillMaxSize().graphicsLayer { alpha = (1f - progress * 1.6f).coerceAtLeast(0f) }
+                    .then(if (expanded) Modifier.clearAndSetSemantics {} else Modifier),
             ) {
                 content()
                 if (mini || nav) {
+                    // Scrolling rows fade out before this gap, never into the player's top edge.
                     val reserved = bottomGap +
-                        (if (mini) miniHeight else 0.dp) +
+                        (if (mini) miniHeight + 10.dp else 0.dp) +
                         (if (mini && nav) bottomGap else 0.dp) +
                         (if (nav) navHeight else 0.dp)
                     Spacer(Modifier.height(reserved))
@@ -221,33 +252,44 @@ internal fun PlayerChrome(
                     radius,
                     accent,
                     background,
-                    artwork,
-                    intensity = glass,
-                    ambientGlow = prefs.ambientGlow,
-                    surfaceOpacity = lerp(.92f, 1f, progress),
-                    accentOpacity = lerp(.16f, .28f, progress),
-                    animateGlow = motion && prefs.drift && !prefs.amoled && expanded,
-                    deepGradient = progress > .4f,
+                    playerSurface = true,
+                    expansion = progress,
+                    playing = playing,
                 )
             }
 
             if (showPlayer) {
                 Box(Modifier.matchParentSize().blockTouches())
                 val controlsEnabled = expanded && !dragging && progress >= .84f
-                val pullDown = remember(scroll, dismissDistance) {
+                val pullDown = remember(scroll, dismissDistance, travel, expanded) {
                     object : NestedScrollConnection {
                         var pulled = 0f
                         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                             if (source == NestedScrollSource.UserInput && scroll.value == 0) {
                                 pulled = (pulled + available.y).coerceAtLeast(0f)
-                                if (pulled > dismissDistance) { pulled = 0f; latestClose() }
-                            } else pulled = 0f
+                                bodyPull = pulled / travel
+                                if (pulled > dismissDistance) {
+                                    pulled = 0f
+                                    bodyPull = 0f
+                                    latestClose()
+                                }
+                                if (available.y > 0f) return Offset(0f, available.y)
+                            } else {
+                                pulled = 0f
+                                bodyPull = 0f
+                            }
                             return Offset.Zero
                         }
                         override suspend fun onPreFling(available: Velocity): Velocity {
                             pulled = 0f
+                            bodyPull = 0f
                             return Velocity.Zero
                         }
+                    }
+                }
+                LaunchedEffect(scroll, expanded) {
+                    snapshotFlow { scroll.isScrollInProgress }.collect { scrolling ->
+                        if (!scrolling) bodyPull = 0f
                     }
                 }
                 Column(
@@ -255,10 +297,21 @@ internal fun PlayerChrome(
                         .pointerInput(controlsEnabled, player) {
                             if (controlsEnabled) run {
                                 var dx = 0f
-                                detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = {
-                                    if (dx < -54.dp.toPx()) player?.seekToNextMediaItem()
-                                    if (dx > 54.dp.toPx()) player?.seekToPreviousMediaItem()
-                                }) { _, amount -> dx += amount }
+                                val threshold = 54.dp.toPx()
+                                detectHorizontalDragGestures(onDragStart = { dx = 0f },
+                                    onDragCancel = { miniDrag.floatValue = 0f },
+                                    onDragEnd = {
+                                        miniDrag.floatValue = 0f
+                                        if (abs(dx) > threshold) {
+                                            direction = if (dx < 0) 1 else -1
+                                            if (dx < 0) player?.seekToNextMediaItem()
+                                            else player?.seekToPreviousMediaItem()
+                                        }
+                                    }) { _, amount ->
+                                    if (abs(dx) <= threshold && abs(dx + amount) > threshold) tick()
+                                    dx += amount
+                                    miniDrag.floatValue = dx.coerceIn(-threshold * 2, threshold * 2) * .53f
+                                }
                             }
                         }
                         .then(if (controlsEnabled) Modifier else Modifier.clearAndSetSemantics {})
@@ -274,7 +327,7 @@ internal fun PlayerChrome(
                     Spacer(Modifier.height(PlayerHeader))
                     PlayerPage(
                         sound, player, playing, revision, loopTotal, loopRemaining,
-                        scroll, cover, motion, controlsEnabled, prefs,
+                        scroll, cover, motion, controlsEnabled, prefs, swipeOffset, direction,
                         toggle, like, edit, share, onSetLoop,
                     )
                 }
@@ -353,7 +406,8 @@ internal fun PlayerChrome(
                 )) {
                     if (nav) {
                         FloatingNavigation(
-                            basePage, accent, background, motion, glass, navHeight, enableFloating, navigate, search,
+                            basePage, accent, background, motion, navHeight, enableFloating, navigate, search,
+                            searching, query, onQuery, exitSearch,
                             Modifier.align(Alignment.BottomCenter).padding(
                                 start = FloatingMargin, end = FloatingMargin, bottom = bottomGap,
                             ).graphicsLayer {
@@ -376,30 +430,31 @@ internal fun PlayerChrome(
                                     }
                                 },
                         ) {
-                            // Subtle glowing hairline progress strip along bottom edge of mini-player.
-                            Box(
-                                Modifier.align(Alignment.BottomStart)
-                                    .padding(horizontal = 20.dp)
-                                    .fillMaxWidth()
-                                    .height(2.dp)
-                                    .background(Color.White.copy(alpha = .08f), CircleShape)
-                            ) {
-                                Box(
-                                    Modifier.fillMaxHeight()
-                                        .fillMaxWidth(miniProgress)
-                                        .background(accent, CircleShape)
-                                )
+                            key(sound.id) {
+                                ProgressLight(miniProgress.coerceIn(0f, 1f), accent,
+                                    Modifier.align(Alignment.BottomStart).padding(horizontal = 18.dp).fillMaxWidth(), motion)
                             }
                             Row(
-                                Modifier.fillMaxSize().pointerInput(enableFloating, player) {
+                                Modifier.fillMaxSize().pointerInput(enableFloating, player, miniDrag) {
                                     if (enableFloating) {
                                         var delta = Offset.Zero
-                                        detectDragGestures(onDragStart = { delta = Offset.Zero }, onDragEnd = {
+                                        detectDragGestures(onDragStart = { delta = Offset.Zero },
+                                            onDragCancel = { miniDrag.floatValue = 0f }, onDragEnd = {
+                                            miniDrag.floatValue = 0f
                                             if (abs(delta.y) > abs(delta.x)) {
                                                 if (delta.y < -32.dp.toPx()) open()
-                                            } else if (delta.x < -42.dp.toPx()) player?.seekToNextMediaItem()
-                                            else if (delta.x > 42.dp.toPx()) player?.seekToPreviousMediaItem()
-                                        }) { _, change -> delta += change }
+                                            } else if (abs(delta.x) > 42.dp.toPx()) {
+                                                direction = if (delta.x < 0) 1 else -1
+                                                if (delta.x < 0) player?.seekToNextMediaItem()
+                                                else player?.seekToPreviousMediaItem()
+                                            }
+                                        }) { _, change ->
+                                            if (abs(delta.x) <= 42.dp.toPx() &&
+                                                abs(delta.x + change.x) > 42.dp.toPx() && abs(delta.x) > abs(delta.y)) tick()
+                                            delta += change
+                                            if (abs(delta.x) > abs(delta.y))
+                                                miniDrag.floatValue = delta.x.coerceIn(-84.dp.toPx(), 84.dp.toPx()) * .55f
+                                        }
                                     }
                                 },
                                 verticalAlignment = Alignment.CenterVertically,
@@ -416,37 +471,32 @@ internal fun PlayerChrome(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Spacer(Modifier.size(MiniCover))
-                                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                        Text(
-                                            sound.title,
-                                            modifier = if (motion && !expanded) Modifier.basicMarquee() else Modifier,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 14.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            sound.artist.ifBlank { sound.source },
-                                            color = Muted,
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                    TrackTransition(sound, swipeOffset, direction,
+                                        Modifier.weight(1f).padding(start = 11.dp).clipToBounds(), motion
+                                    ) { (title, artist) ->
+                                        Column(Modifier.fillMaxWidth()) {
+                                            Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                                                lineHeight = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                if (playing && width >= 340.dp) {
+                                                    PlayingBars(accent, motion && !expanded)
+                                                    Spacer(Modifier.width(5.dp))
+                                                }
+                                                Text(artist, Modifier.weight(1f, fill = false), color = Color.White.copy(.78f),
+                                                    fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis)
+                                                if (width >= 350.dp) Text("  ·  " + time(miniPosition),
+                                                    color = Color.White.copy(.68f), fontSize = 12.sp, lineHeight = 16.sp,
+                                                    maxLines = 1)
+                                            }
+                                        }
                                     }
-                                    if (!expanded && playing && width >= 370.dp) PlayingBars(accent, motion)
-                                    if (width >= 350.dp) Text(
-                                        time(miniPosition),
-                                        color = Muted,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.padding(start = 6.dp),
-                                    )
                                 }
                                 if (enableFloating) {
                                     PlayPauseButton(playing, motion, toggle)
                                     IconButton(
-                                        onClick = { player?.seekToNext() },
-                                        modifier = Modifier.size(38.dp),
+                                        onClick = { direction = 1; player?.seekToNext() },
+                                        modifier = Modifier.size(48.dp),
                                     ) {
                                         Icon(Icons.Rounded.SkipNext, "Next", Modifier.size(22.dp))
                                     }
@@ -478,8 +528,16 @@ internal fun PlayerChrome(
                                     alpha = miniAppear
                                     translationY = miniOffsetPx
                                 }
-                                scaleX = artworkPauseScale
-                                scaleY = artworkPauseScale
+                                val scale = artworkPauseScale * lerp(1f, breathe?.value ?: 1f, progress)
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = swipeOffset.value
+                                if (prefs.ambientGlow && !prefs.amoled && progress > 0f) {
+                                    shadowElevation = 24.dp.toPx() * progress
+                                    shape = RoundedCornerShape(cornerRadius)
+                                    ambientShadowColor = accent
+                                    spotShadowColor = accent
+                                }
                             },
                     )
                 }
@@ -495,78 +553,95 @@ private fun Modifier.blockTouches() = pointerInput(Unit) {
 }
 
 @Composable
-private fun GlassSurface(
+internal fun GlassSurface(
     modifier: Modifier,
     radius: Dp,
     tint: Color,
     background: Color,
-    artwork: PlayerArtwork? = null,
-    intensity: GlassIntensity = GlassIntensity.Balanced,
-    ambientGlow: Boolean = true,
-    surfaceOpacity: Float = .93f,
-    accentOpacity: Float = .18f,
-    animateGlow: Boolean = false,
-    deepGradient: Boolean = false,
+    playerSurface: Boolean = false,
+    expansion: Float = 0f,
+    playing: Boolean = false,
+    motion: Boolean = LocalMotion.current,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
+    val prefs = LocalAppearance.current
+    val intensity = prefs.glass
+    val art = if (playerSurface) LocalArtwork.current?.backdrop else null
+    val companion = LocalCompanionColor.current
+    val detail = LocalDetailColor.current
+    val frost by animateFloatAsState(if (prefs.glassStyle == GlassStyle.Frosted) 1f else 0f,
+        if (motion) tween(300) else snap(), label = "Glass finish")
     val shape = RoundedCornerShape(radius)
-    val edge = Brush.linearGradient(
-        listOf(
-            Color.White.copy(alpha = if (deepGradient) .06f else .22f),
-            tint.copy(alpha = if (deepGradient) .04f else .10f),
-            tint.copy(alpha = if (deepGradient) .02f else .26f * intensity.tint),
-        )
-    )
-    val glass = if (deepGradient) lerp(background, Color(0xFF0A090F), .82f) else lerp(background, PanelGlass, .78f)
-    Box(
-        modifier
-            .then(if (deepGradient) Modifier else Modifier.shadow(12.dp, shape, clip = false))
-            .clip(shape)
-            .then(if (deepGradient) Modifier else Modifier.border(Dp.Hairline, edge, shape))
-            .background(glass.copy(alpha = surfaceOpacity)),
-    ) {
-        Crossfade(
-            targetState = artwork?.backdrop,
-            animationSpec = tween(320, easing = FastOutSlowInEasing),
-            label = "Backdrop crossfade",
-        ) { backdrop ->
-            if (backdrop != null) {
-                Box(Modifier.matchParentSize(), contentAlignment = Alignment.TopCenter) {
-                    Image(
-                        backdrop,
-                        null,
-                        Modifier.fillMaxWidth()
-                            .then(if (deepGradient) Modifier.fillMaxHeight(.58f) else Modifier.heightIn(max = 168.dp).fillMaxHeight())
-                            .graphicsLayer { alpha = (if (deepGradient) .24f else .10f) * intensity.backdrop },
-                        contentScale = ContentScale.Crop,
-                    )
-                }
+    val clear = prefs.transparency
+    val glow = prefs.ambientGlow && !prefs.amoled
+    val strength = intensity.tint * prefs.glowLevel
+    val reflection = (1f - expansion) * (1f - .75f * frost)
+    val border = Brush.linearGradient(listOf(
+        Color.White.copy(.38f * reflection), companion.copy(.09f * reflection),
+        Color.White.copy(.05f * reflection), tint.copy(.32f * reflection)))
+    val base = lerp(background, PanelGlass, .76f - expansion * .47f)
+    // Only the material changes opacity. Artwork, controls and labels stay fully opaque.
+    Box(modifier.clip(shape).border(1.dp, border, shape)
+        .background(base.copy(alpha = 1f - clear * (.82f - .38f * frost)))) {
+        if (playerSurface) {
+            Crossfade(art, Modifier.matchParentSize(),
+                animationSpec = if (motion) tween(400) else snap(), label = "Glass backdrop") { backdrop ->
+                if (backdrop != null) Image(backdrop, null,
+                    Modifier.fillMaxSize().graphicsLayer {
+                        alpha = (clear * (.40f - frost * .24f) * intensity.backdrop).coerceAtMost(.46f)
+                    }, contentScale = ContentScale.Crop)
             }
         }
-        if (ambientGlow) {
-            Box(
-                Modifier.matchParentSize().background(
-                    Brush.verticalGradient(
-                        if (deepGradient) {
-                            listOf(
-                                tint.copy(alpha = accentOpacity * intensity.tint),
-                                background.copy(alpha = .78f),
-                                background,
-                            )
-                        } else {
-                            listOf(
-                                tint.copy(alpha = accentOpacity * intensity.tint),
-                                tint.copy(alpha = .03f * intensity.tint),
-                                Color.Transparent,
-                            )
-                        }
-                    )
-                )
-            )
+        Box(Modifier.matchParentSize().drawWithCache {
+            val sheen = Brush.verticalGradient(listOf(
+                Color.White.copy(.105f * reflection + .085f * frost),
+                Color.White.copy(.018f + .06f * frost), Color.White.copy(.04f * reflection + .055f * frost)))
+            val r = size.width.coerceAtLeast(1f) * (.52f + frost * .20f)
+            fun light(color: Color, x: Float, y: Float) = Brush.radialGradient(
+                listOf(color, color.copy(0f)), Offset(size.width * x, size.height * y), r)
+            val left = light(companion, .09f, .47f)
+            val top = light(tint, .52f, -.1f)
+            val right = light(detail, .96f, .96f)
+            val power = (if (playerSurface) .34f else .145f) * strength.coerceAtMost(1.45f) * (1f - .4f * frost)
+            onDrawBehind {
+                if (glow) {
+                    drawRect(left, alpha = power)
+                    drawRect(top, alpha = power * .93f)
+                    drawRect(right, alpha = power * .48f)
+                }
+                drawRect(sheen)
+            }
+        })
+        if (playerSurface && glow && motion && prefs.drift) {
+            Box(Modifier.matchParentSize()) {
+                AmbientLight(tint, strength * (.55f + expansion * .37f), true, prefs.glowPeriod, playing)
+            }
         }
-        if (ambientGlow && animateGlow) AmbientLight(tint, intensity.tint, true)
+        // Keep text readable even with pale covers, vivid light and maximum transparency.
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
+            background.copy(.07f + .10f * clear), background.copy(.23f + .34f * expansion)))))
         content()
     }
+}
+
+@Composable
+internal fun TrackTransition(
+    sound: Sound, offset: State<Float>, direction: Int, modifier: Modifier, motion: Boolean,
+    showSource: Boolean = false,
+    content: @Composable (Pair<String, String>) -> Unit,
+) {
+    val subtitle = if (showSource) listOf(sound.artist, sound.source).filter(String::isNotBlank).distinct()
+        .joinToString(" · ") else sound.artist.ifBlank { sound.source }
+    AnimatedContent(
+        targetState = sound.title to subtitle,
+        modifier = modifier.graphicsLayer { translationX = offset.value },
+        transitionSpec = {
+            if (motion) (slideInHorizontally(tween(350)) { direction * it / 4 } + fadeIn(tween(240, 60)))
+                .togetherWith(slideOutHorizontally(tween(210)) { -direction * it / 4 } + fadeOut(tween(150)))
+            else androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+        },
+        label = "Track details",
+    ) { content(it) }
 }
 
 @Composable
@@ -575,37 +650,53 @@ private fun FloatingNavigation(
     accent: Color,
     background: Color,
     motion: Boolean,
-    intensity: GlassIntensity,
     navHeight: Dp,
     enabled: Boolean,
     navigate: (String) -> Unit,
     search: () -> Unit,
+    searching: Boolean,
+    query: String,
+    onQuery: (String) -> Unit,
+    exitSearch: () -> Unit,
     modifier: Modifier,
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth().height(navHeight),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val tick = rememberTick()
+    val reveal by animateFloatAsState(if (searching) 1f else 0f,
+        if (motion) tween(315, easing = FastOutSlowInEasing) else snap(), label = "Search expansion")
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    BoxWithConstraints(modifier.fillMaxWidth().height(navHeight), contentAlignment = Alignment.CenterEnd) {
+        val available = maxWidth
+        if (reveal < 1f) {
+        val tabsEnabled = enabled && !searching && reveal < .1f
         GlassSurface(
-            Modifier.weight(1f).fillMaxHeight(),
+            Modifier.align(Alignment.CenterStart).width(available - navHeight - 10.dp).fillMaxHeight()
+                .graphicsLayer {
+                    alpha = (1f - reveal * 2f).coerceAtLeast(0f)
+                    scaleX = 1f - reveal * .16f
+                    scaleY = scaleX
+                }.then(if (tabsEnabled) Modifier else Modifier.clearAndSetSemantics {}),
             navHeight / 2,
             accent,
             background,
-            intensity = intensity,
-            surfaceOpacity = .88f,
         ) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
             val compact = maxWidth < 258.dp || LocalDensity.current.fontScale > 1.1f
             val selected = tabs.indexOfFirst { it.first == page }.coerceAtLeast(0)
-            val extra = if (compact) 0f else 1.2f
+            val extra = if (compact) .68f else 1.2f
             val unit = (maxWidth - 8.dp) / (tabs.size + extra)
             val indicator by animateFloatAsState(selected.toFloat(),
-                if (motion) spring(dampingRatio = .84f, stiffness = 360f) else snap(), label = "Tab position")
-            Box(Modifier.align(Alignment.CenterStart).offset(x = 4.dp + unit * indicator)
+                if (motion) spring(dampingRatio = .69f, stiffness = 310f) else snap(), label = "Tab position")
+            Box(Modifier.align(Alignment.CenterStart).offset { IntOffset((4.dp + unit * indicator).roundToPx(), 0) }
                 .width(unit * (1f + extra)).height(48.dp)
-                .background(accent.copy(alpha = .24f), CircleShape)
-                .border(Dp.Hairline, accent.copy(alpha = .38f), CircleShape))
+                .graphicsLayer {
+                    val stretch = abs(indicator - selected).coerceAtMost(1f)
+                    scaleX = 1f + .14f * stretch
+                    scaleY = 1f - .09f * stretch
+                }
+                .background(Brush.verticalGradient(listOf(accent.copy(.36f), accent.copy(.17f))), CircleShape)
+                .border(Dp.Hairline, Brush.linearGradient(listOf(Color.White.copy(.5f),
+                    accent.copy(.12f), accent.copy(.54f))), CircleShape))
             Row(
                 Modifier.fillMaxSize().padding(horizontal = 4.dp).selectableGroup(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -629,26 +720,34 @@ private fun FloatingNavigation(
                         Modifier.weight(weight).heightIn(min = 48.dp)
                             .clip(CircleShape)
                             .then(
-                                if (enabled) Modifier.selectable(
+                                if (tabsEnabled) Modifier.selectable(
                                     selected = active,
                                     role = Role.Tab,
-                                    onClick = { navigate(label) },
+                                    onClick = { if (!active) tick(); navigate(label) },
                                 ) else Modifier
                             )
                             .semantics { contentDescription = label }
-                            .padding(vertical = 10.dp),
+                            .padding(vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
                     ) {
-                        Icon(
-                            icon,
-                            null,
-                            Modifier.size(21.dp).graphicsLayer {
-                                scaleX = iconScale
-                                scaleY = iconScale
-                            },
-                            tint = contentColor,
-                        )
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                icon,
+                                null,
+                                Modifier.size(21.dp).graphicsLayer {
+                                    translationY = (1f - iconScale) * 20.dp.toPx()
+                                    rotationZ = (iconScale - 1f) * if (active) 0f else 60f
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                },
+                                tint = contentColor,
+                            )
+                            if (active && compact) {
+                                Text(label, color = contentColor, fontSize = 10.sp, lineHeight = 13.sp,
+                                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                         AnimatedVisibility(visible = active && !compact,
                             enter = if (motion) fadeIn(tween(160, 90)) else androidx.compose.animation.EnterTransition.None,
                             exit = if (motion) fadeOut(tween(80)) else androidx.compose.animation.ExitTransition.None) {
@@ -668,29 +767,45 @@ private fun FloatingNavigation(
             }
         }
         }
+        }
         GlassSurface(
-            Modifier.size(navHeight),
-            navHeight / 2,
-            accent,
-            background,
-            intensity = intensity,
-            surfaceOpacity = .88f,
+            Modifier.width(lerp(navHeight, available, reveal)).fillMaxHeight(),
+            navHeight / 2, accent, background,
         ) {
-            Box(
-                Modifier.fillMaxSize()
-                    .then(
-                        if (enabled) Modifier.clickable(role = Role.Button, onClick = search)
-                        else Modifier
+            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(navHeight).then(
+                    if (enabled && !searching) Modifier.clickable(role = Role.Button) { tick(); search() }
+                        .semantics { contentDescription = "Quick search" }
+                    else Modifier
+                ), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Search, null, Modifier.size(23.dp), tint = if (searching) accent else Color.White)
+                }
+                if (searching && reveal > .5f && enabled) {
+                    LaunchedEffect(Unit) {
+                        withFrameNanos { }
+                        focus.requestFocus()
+                        keyboard?.show()
+                    }
+                    BasicTextField(
+                        value = query, onValueChange = onQuery, singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White),
+                        modifier = Modifier.weight(1f).focusRequester(focus)
+                            .semantics { contentDescription = "Search sounds" },
+                        cursorBrush = SolidColor(accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                        decorationBox = { field ->
+                            Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                                if (query.isEmpty()) Text("Search sounds", color = Muted, maxLines = 1)
+                                field()
+                            }
+                        },
                     )
-                    .semantics { contentDescription = "Quick search" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.Search,
-                    null,
-                    Modifier.size(23.dp),
-                    tint = Color.White.copy(alpha = .90f),
-                )
+                    IconButton(onClick = { keyboard?.hide(); onQuery(""); exitSearch() }) {
+                        Icon(Icons.Rounded.Close, "Close search")
+                    }
+                    Spacer(Modifier.width(6.dp))
+                }
             }
         }
     }
@@ -704,6 +819,8 @@ internal fun PlayPauseButton(
     large: Boolean = false,
     ambientGlow: Boolean = true,
 ) {
+    val tick = rememberTick()
+    val press = { tick(); toggle() }
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val buttonScale by animateFloatAsState(
@@ -724,7 +841,7 @@ internal fun PlayPauseButton(
                 }
             }
             Surface(
-                onClick = toggle,
+                onClick = press,
                 shape = CircleShape,
                 color = accent,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -741,8 +858,8 @@ internal fun PlayPauseButton(
         }
     } else {
         IconButton(
-            toggle,
-            Modifier.size(40.dp).graphicsLayer {
+            press,
+            Modifier.size(48.dp).graphicsLayer {
                 scaleX = buttonScale
                 scaleY = buttonScale
             },
@@ -755,27 +872,30 @@ internal fun PlayPauseButton(
 
 @Composable
 private fun AnimatedPlayPauseIcon(playing: Boolean, motion: Boolean, size: Dp) {
-    val icon = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
+    val morph = animateFloatAsState(if (playing) 1f else 0f,
+        if (motion) tween(245, easing = FastOutSlowInEasing) else snap(), label = "Play shape")
+    val ink = LocalContentColor.current
     val label = if (playing) "Pause" else "Play"
-    if (motion) {
-        AnimatedContent(
-            targetState = playing,
-            transitionSpec = {
-                (scaleIn(initialScale = .72f, animationSpec = tween(140)) + fadeIn(tween(120)))
-                    .togetherWith(
-                        scaleOut(targetScale = .72f, animationSpec = tween(100)) + fadeOut(tween(100))
-                    )
-            },
-            label = "Play pause icon",
-        ) { isPlaying ->
-            Icon(
-                if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                if (isPlaying) "Pause" else "Play",
-                Modifier.size(size),
-            )
+    Canvas(Modifier.size(size).semantics { contentDescription = label }) {
+        val t = morph.value
+        val unit = this.size.width / 24f
+        fun part(left: Float, right: Float, top: Float, end: Float, target: Float) {
+            val x1 = lerp(left, target, t) * unit
+            val x2 = lerp(right, target + 3f, t) * unit
+            val a = lerp(top, 5f, t) * unit
+            val b = lerp(end, 5f, t) * unit
+            val path = Path().apply {
+                moveTo(x1, a)
+                lineTo(x2, b)
+                lineTo(x2, 24 * unit - b)
+                lineTo(x1, 24 * unit - a)
+                close()
+            }
+            drawPath(path, ink)
+            drawPath(path, ink, style = Stroke(1.6f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
-    } else {
-        Icon(icon, label, Modifier.size(size))
+        part(6.6f, 12.6f, 4.8f, 8.4f, 5.6f)
+        part(12.6f, 18.6f, 8.4f, 12f, 15.4f)
     }
 }
 
@@ -797,37 +917,4 @@ internal fun PressIcon(
         scaleX = scale
         scaleY = scale
     }, tint)
-}
-
-@Composable
-private fun AmbientLight(color: Color, strength: Float, animate: Boolean) {
-    val phase = if (animate) rememberInfiniteTransition(label = "Ambient").animateFloat(
-        0f, 6.2831855f, infiniteRepeatable(tween(10500, easing = LinearEasing)), label = "Light orbit"
-    ) else null
-    // Cache the gradients and move only their drawing origins.
-    Box(Modifier.fillMaxSize().drawWithCache {
-        val radius = size.width * .95f
-        val brush = Brush.radialGradient(listOf(color.copy(alpha = (if (animate) .34f else .17f) * strength), Color.Transparent), Offset.Zero, radius)
-        onDrawBehind {
-            val t = phase?.value ?: 0f
-            val x = if (phase == null) 0f else size.width * (.25f + .36f * cos(t))
-            val y = size.height * (if (animate) .10f + .16f * sin(t) else 0f)
-            translate(size.width * .18f + x, size.height * .08f + y) { drawCircle(brush, radius, Offset.Zero) }
-            translate(size.width * .88f - x, size.height * .72f - y * .65f) { drawCircle(brush, radius, Offset.Zero, .65f) }
-        }
-    })
-}
-
-@Composable
-private fun PlayingBars(color: Color, motion: Boolean) {
-    val phase = if (motion) rememberInfiniteTransition(label = "Playing").animateFloat(
-        0f, 6.2831855f, infiniteRepeatable(tween(950, easing = LinearEasing)), label = "Bars"
-    ) else null
-    Canvas(Modifier.size(16.dp)) {
-        repeat(3) { i ->
-            val height = size.height * (.5f + .32f * sin((phase?.value ?: 0f) + i * 2f))
-            val x = size.width * (i+1)/4
-            drawLine(color, Offset(x, center.y-height/2), Offset(x, center.y+height/2), 2.dp.toPx())
-        }
-    }
 }

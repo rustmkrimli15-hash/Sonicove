@@ -52,6 +52,7 @@ internal fun SoundActionsSheet(
     )
 
     ModalBottomSheet(
+        modifier = Modifier.reveal(lift = 8),
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -118,6 +119,7 @@ internal fun AddSoundsSheet(
     val matches = remember(ordered, query) { ordered.filter { it.matchesSearch(query) } }
     val additions = selected.filterNotTo(mutableSetOf()) { it in members }
     ModalBottomSheet(
+        modifier = Modifier.reveal(lift = 8),
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surface,

@@ -34,6 +34,8 @@ import com.tronix.app.service.Playback
 import com.tronix.app.service.item
 import com.tronix.app.ui.densityKey
 import com.tronix.app.ui.glassKey
+import com.tronix.app.ui.glassStyleKey
+import com.tronix.app.ui.transparencyKey
 import com.tronix.app.ui.settings
 import java.io.File
 import java.nio.ByteBuffer
@@ -239,9 +241,7 @@ class PlayerChromeTest {
             saveScreenshot("floating")
             clickAction("Settings")
             clickAction("Appearance")
-            node("Home display name")
-            val display = activity.resources.displayMetrics
-            drag(Rect(60, display.heightPixels/2, 61, display.heightPixels/2+1), -display.heightPixels * .18f)
+            clickAction("Motion")
             node("Reduce motion")
             onMain { assertTransport(player, sounds, 0, false) }
         } finally {
@@ -387,10 +387,16 @@ class PlayerChromeTest {
 
             clickAction("Settings")
             clickAction("Appearance")
-            node("Home display name")
-            val screen = activity.resources.displayMetrics
-            drag(Rect(60, (screen.heightPixels * .70f).toInt(), 61, (screen.heightPixels * .70f).toInt()+1), -screen.heightPixels * .49f)
+            node("Liquid Glass")
+            saveScreenshot("liquid")
+            clickAction("Frosted Glass")
+            moveSlider(1f, .8f)
+            kotlinx.coroutines.withTimeout(6000) {
+                app.settings.data.first { it[transparencyKey] == .8f && it[glassStyleKey] == "Frosted" }
+            }
+            saveScreenshot("frosted")
             clickAction("Subtle")
+            clickAction("Layout")
             clickAction("Compact")
             kotlinx.coroutines.withTimeout(6000) {
                 app.settings.data.first { it[glassKey] == "Subtle" && it[densityKey] == "Compact" }
@@ -407,13 +413,13 @@ class PlayerChromeTest {
                         .any { it is MainActivity && it !== activity }
                 }
             }
-            await("chosen appearance settings are shown after recreation") {
-                listOf("Compact", "Subtle").all { label ->
-                    generateSequence(accessibilityNode(label)) { it.parent }.take(3).any {
-                        it.isSelected || (it.isCheckable && it.isChecked)
-                    }
+            fun selected(label: String) =
+                generateSequence(accessibilityNode(label)) { it.parent }.take(3).any {
+                    it.isSelected || (it.isCheckable && it.isChecked)
                 }
-            }
+            await("density survives recreation") { selected("Compact") }
+            clickAction("Colors")
+            await("glass survives recreation") { selected("Subtle") && selected("Frosted Glass") }
         } finally {
             onMain {
                 player.clearMediaItems()
@@ -421,6 +427,8 @@ class PlayerChromeTest {
                 activity.finish()
             }
             app.settings.edit {
+                preferences[glassStyleKey]?.let { old -> it[glassStyleKey] = old } ?: it.remove(glassStyleKey)
+                preferences[transparencyKey]?.let { old -> it[transparencyKey] = old } ?: it.remove(transparencyKey)
                 preferences[glassKey]?.let { old -> it[glassKey] = old } ?: it.remove(glassKey)
                 preferences[densityKey]?.let { old -> it[densityKey] = old } ?: it.remove(densityKey)
             }
@@ -429,6 +437,49 @@ class PlayerChromeTest {
                 dao.remove(sound)
                 File(app.filesDir, sound.file).delete()
                 sound.art?.let { File(app.filesDir, it).delete() }
+            }
+        }
+    }
+
+    @Test
+    fun expandingSearchFiltersLibraryAndRestoresTabs() = runBlocking {
+        val dao = app.db.library()
+        val prefix = UUID.randomUUID().toString().take(5)
+        val sounds = listOf(
+            fixture("$prefix North", Color.rgb(32, 119, 148)),
+            fixture("$prefix South", Color.rgb(246, 169, 94)),
+            fixture("$prefix East", Color.rgb(72, 40, 144)),
+            fixture("$prefix West", Color.rgb(235, 108, 141)),
+        )
+        sounds.forEach { dao.like(it.id) }
+        val activity = inst.startActivitySync(
+            Intent(app, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        )
+        try {
+            node("Liked Sounds")
+            saveScreenshot("rail")
+            tap(node("Quick search"))
+            node("Close search")
+            setText("Search sounds", "$prefix North")
+            await("search shows only the requested direction") {
+                bounds(sounds.first().title) != null && bounds(sounds.last().title) == null
+            }
+            saveScreenshot("search")
+            tap(node("Close search"))
+            node("Quick search")
+            node(sounds.last().title)
+            clickAction("Settings")
+            node("Appearance")
+            saveScreenshot("sections")
+        } finally {
+            onMain { activity.finish() }
+            withContext(Dispatchers.IO) {
+                for (sound in sounds) {
+                    dao.remove(sound)
+                    File(app.filesDir, sound.file).delete()
+                    sound.art?.let { File(app.filesDir, it).delete() }
+                }
             }
         }
     }
@@ -471,24 +522,8 @@ class PlayerChromeTest {
             tap(node("Edit sound"))
             clickAction("Live preview")
             await("live preview") { onMain { player.currentMediaItem?.mediaId == "preview-" + sound.id && player.isPlaying } }
-            var container = accessibilityNode("Preview selection") ?: accessibilityNode("Stop")
-            while (container != null && !container.isScrollable) container = container.parent
-            if (bounds("Pitch") == null) {
-                container?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-                SystemClock.sleep(600)
-            }
-            fun moveSlider(maximum: Float, value: Float) {
-                fun find(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-                    if (root.isVisibleToUser && root.rangeInfo?.max == maximum) return root
-                    for (i in 0 until root.childCount) root.getChild(i)?.let { find(it) }?.let { return it }
-                    return null
-                }
-                val args = Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, value) }
-                await("slider to $value") {
-                    automation.rootInActiveWindow?.let { find(it) }
-                        ?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, args) == true
-                }
-            }
+            clickAction("Effects")
+            node("Pitch")
             moveSlider(2f, 1.25f)
             await("live speed") { onMain { player.isPlaying && player.playbackParameters.speed == 1.25f } }
             moveSlider(12f, 6f)
@@ -509,6 +544,101 @@ class PlayerChromeTest {
             }
             app.db.library().remove(sound)
             File(app.filesDir, sound.file).delete()
+        }
+    }
+
+    @Test
+    fun libraryClearsPlayerAndLongTrackKeepsControls() = runBlocking {
+        val sounds = (1..10).map { i ->
+            fixture(if (i == 10) "A very long title to check the two line player layout and mini-player"
+                else "Library row $i", Color.HSVToColor(floatArrayOf(i * 31f, .78f, .86f)))
+        }
+        val activity = inst.startActivitySync(
+            Intent(app, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        )
+        val player = withContext(Dispatchers.Main) {
+            MediaController.Builder(app, SessionToken(app, ComponentName(app, Playback::class.java)))
+                .buildAsync()
+        }.get(15, TimeUnit.SECONDS)
+        try {
+            onMain {
+                player.shuffleModeEnabled = false
+                player.setMediaItems(sounds.reversed().map { it.item(app) }, 0, 0L)
+                player.prepare()
+                player.play()
+            }
+            node("Open Now Playing")
+            clickAction("Library")
+            node("Search sounds")
+            saveScreenshot("library")
+            val scroll = generateSequence(accessibilityNode("Library row 9")) { it.parent }
+                .first { it.isScrollable }
+            for (step in 1..4) {
+                if (!scroll.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) break
+                SystemClock.sleep(450)
+            }
+            val last = node("Library row 1")
+            val mini = node("Open Now Playing")
+            assertTrue("Last row must clear the fade and player", last.bottom + 28 * density < mini.top)
+            saveScreenshot("library-end")
+            val menu = Rect().also {
+                val row = generateSequence(accessibilityNode("Library row 1")) { it.parent }
+                    .first { node -> node.isClickable }
+                row.getBoundsInScreen(it)
+            }
+            val x = menu.right - 24 * density
+            val y = menu.exactCenterY()
+            val down = pointer(MotionEvent.ACTION_DOWN, x, y)
+            pointer(MotionEvent.ACTION_UP, x, y, down)
+            node("Close sound actions")
+            back()
+            clickAction("Open Now Playing")
+            node("Playback position")
+            node(sounds.last().title)
+            node("Edit sound")
+            saveScreenshot("long-title")
+            clickAction("Effects")
+            node("Speed  1.00×")
+            saveScreenshot("effects")
+            back()
+            node("Playback position")
+            tap(node("Edit sound"))
+            node("Preview selection")
+            saveScreenshot("trim")
+            clickAction("Effects")
+            node("Pitch")
+            saveScreenshot("sound-effects")
+            clickAction("Export")
+            node("Export title")
+            saveScreenshot("export")
+            back()
+            clickAction("Open queue")
+            node("Reorder Library row 9")
+            SystemClock.sleep(350)
+            saveScreenshot("queue")
+            val handle = node("Reorder Library row 9")
+            val target = node("Reorder Library row 8")
+            drag(handle, target.exactCenterY() - handle.exactCenterY())
+            await("queue move preserves the playing track") {
+                onMain {
+                    player.getMediaItemAt(2).mediaId == sounds[8].id &&
+                        player.currentMediaItem?.mediaId == sounds.last().id
+                }
+            }
+        } finally {
+            onMain {
+                player.clearMediaItems()
+                player.release()
+                activity.finish()
+            }
+            withContext(Dispatchers.IO) {
+                for (sound in sounds) {
+                    app.db.library().remove(sound)
+                    File(app.filesDir, sound.file).delete()
+                    File(app.filesDir, sound.art!!).delete()
+                }
+            }
         }
     }
 
@@ -555,6 +685,19 @@ class PlayerChromeTest {
         }
         if (found == null) {
             assertEquals(expected, dao.members().first().filter { it.playlist == id }.map { it.sound })
+        }
+    }
+
+    private fun moveSlider(maximum: Float, value: Float) {
+        fun find(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            if (root.isVisibleToUser && root.rangeInfo?.max == maximum) return root
+            for (i in 0 until root.childCount) root.getChild(i)?.let { find(it) }?.let { return it }
+            return null
+        }
+        val args = Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, value) }
+        await("slider to $value") {
+            automation.rootInActiveWindow?.let { find(it) }
+                ?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, args) == true
         }
     }
 

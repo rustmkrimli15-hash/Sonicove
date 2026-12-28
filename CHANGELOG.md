@@ -1,5 +1,20 @@
 # Changes
 
+## Sonicove 0.8.0 preview
+
+- Under Settings → Appearance → Colors, choose Liquid Glass or Frosted Glass and adjust transparency. The preview, mini-player and Now Playing share the same surface. Motion groups the glow speed, intensity and Reduce motion controls.
+- The mini-player keeps the title above the artist and timer. In Now Playing, the artwork adapts to screen height and font size. Swipe to change tracks or tap Effects to adjust playback in a sheet.
+- Library rows fade out above the mini-player and the last row scrolls clear of it. Home gives playlists larger covers and uses the same collages as the Playlists page. Play all under Recently added queues the tracks shown there.
+- Dragging a queue handle previews the new order before release. Edit sound groups Trim, Effects and Export around a shared waveform and keeps preview and save actions within reach.
+
+## Sonicove 0.7.0 preview
+
+- Now Playing has a larger cover, softer shadows, a moving waveform playhead, and a Play/Pause icon that changes shape. Swiping between tracks blends artwork colors into the player and mini-player.
+- Under Settings → Appearance, preview the selected look and change glow intensity. Turn on Animated glow to choose Slow, Steady or Fast. AMOLED disables the glow. Reduce motion keeps it still.
+- The search button expands into a field in the navigation bar. Home uses playlist cover collages when you haven’t chosen a cover and shows the current sound with playback activity.
+- Edit sound shows the selected range on a larger waveform. Compare Original and Edited, choose an illustrated preset, or drag a color-coded slider to see its value above your finger.
+- Settings categories have distinct colors. Buttons, switches, dialogs and sheets use subtle motion and selected controls use Android’s touch feedback.
+
 ## 0.6.0 Flow preview
 
 - Appearance adds an optional 24-second ambient light drift, display name, time-of-day greeting and Home section controls. Reduce motion, system animation scale zero and AMOLED suppress drift.

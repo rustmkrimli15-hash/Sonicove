@@ -5,6 +5,16 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
@@ -41,6 +51,7 @@ import kotlinx.coroutines.*
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boolean) {
+    val tick = rememberTick()
     var from by rememberSaveable(sound.id) { mutableStateOf("0") }
     var to by rememberSaveable(sound.id) { mutableStateOf(sound.duration.toString()) }
     var speed by rememberSaveable(sound.id) { mutableFloatStateOf(1f) }
@@ -341,42 +352,48 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
             }
     }
 
+    var tab by rememberSaveable(sound.id) { mutableIntStateOf(0) }
+    val motion = LocalMotion.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val keyboard = WindowInsets.ime.getBottom(density) > 0
+    val height = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height
+    val trimHeight = if (density.fontScale >= 1.2f || height < with(density) { 730.dp.roundToPx() }) 86.dp else 112.dp
+    val waveformHeight by animateDpAsState(if (tab == 0) trimHeight else 58.dp,
+        if (motion) tween(210) else snap(), label = "Editor waveform")
     Column(Modifier.fillMaxSize()) {
-        // Compact header anchored above the scrollable controls.
-        Column(Modifier.padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Label("Sound editor", accent)
-                Spacer(Modifier.weight(1f))
-                Surface(
-                    color = Panel,
-                    shape = CircleShape,
-                    border = BorderStroke(Dp.Hairline, Color.White.copy(alpha = .12f)),
-                ) {
-                    Text(
-                        "${time(sound.duration)} · ${format.uppercase()}",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Muted,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
+        if (!keyboard) {
+            // Compact header anchored above the scrollable controls.
+            Column(Modifier.padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Label("Sound editor", accent)
+                    Spacer(Modifier.weight(1f))
+                    Surface(
+                        color = Panel,
+                        shape = CircleShape,
+                        border = BorderStroke(Dp.Hairline, Color.White.copy(alpha = .12f)),
+                    ) {
+                        Text(
+                            "${time(sound.duration)} · ${format.uppercase()}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Muted,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
                 }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    sound.title,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                sound.title,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
-
-        Column(
-            Modifier.weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        Column(Modifier.weight(1f).padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SegmentBar(listOf("Trim", "Effects", "Export"), tab) { tab = it }
             // Waveform card
             var zoom by remember { mutableFloatStateOf(1f) }
             var pan by remember { mutableFloatStateOf(0f) }
@@ -385,502 +402,524 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
             fun at(x: Float, width: Int) =
                 (left + span * x / width).toLong().coerceIn(0, sound.duration)
 
-            Surface(
-                color = Panel,
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(Dp.Hairline, Color.White.copy(alpha = .09f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(12.dp)) {
-                    Box(
-                        Modifier.fillMaxWidth()
-                            .height(148.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color.Black.copy(alpha = .28f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (peaks == null) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                if (waveformError.isBlank()) {
-                                    CircularProgressIndicator(
-                                        Modifier.size(22.dp),
-                                        strokeWidth = 2.dp,
-                                        color = accent,
-                                    )
-                                    Spacer(Modifier.height(8.dp))
-                                    Text("Decoding waveform…", color = Muted, fontSize = 13.sp)
-                                } else {
-                                    Text(waveformError, color = Muted, fontSize = 13.sp)
+            if (!keyboard && height >= with(density) { 540.dp.roundToPx() }) {
+                Surface(
+                    color = Panel,
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(Dp.Hairline, Color.White.copy(alpha = .09f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(9.dp)) {
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .height(waveformHeight)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.Black.copy(alpha = .28f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (peaks == null) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    if (waveformError.isBlank()) {
+                                        CircularProgressIndicator(
+                                            Modifier.size(22.dp),
+                                            strokeWidth = 2.dp,
+                                            color = accent,
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        Text("Decoding waveform…", color = Muted, fontSize = 13.sp)
+                                    } else {
+                                        Text(waveformError, color = Muted, fontSize = 13.sp)
+                                    }
+                                }
+                            } else {
+                                Canvas(
+                                    Modifier.fillMaxSize()
+                                        .pointerInput(zoom, pan, start, end) {
+                                            detectTapGestures { pt ->
+                                                cursor = at(pt.x, size.width)
+                                                if (previewId != null && cursor in start..end) {
+                                                    val target = ((cursor - start) / (renderedEdit?.speed ?: 1f)).toLong()
+                                                    player?.seekTo(target.coerceAtLeast(0))
+                                                }
+                                            }
+                                        }
+                                        .pointerInput(sound.id) {
+                                            detectTransformGestures { _, delta, factor, _ ->
+                                                zoom = (zoom * factor).coerceIn(1f, 16f)
+                                                if (zoom > 1)
+                                                    pan =
+                                                        (pan - delta.x / size.width / (zoom - 1))
+                                                            .coerceIn(0f, 1f)
+                                            }
+                                        }
+                                ) {
+                                    val samples = peaks!!
+                                    val x1 =
+                                        ((start - left) / span * size.width).coerceIn(0f, size.width)
+                                    val x2 =
+                                        ((end - left) / span * size.width).coerceIn(0f, size.width)
+                                    if (x2 > x1) {
+                                        drawRect(
+                                            Brush.verticalGradient(listOf(accent.copy(.06f), accent.copy(.19f), accent.copy(.06f))),
+                                            Offset(x1, 0f),
+                                            Size(x2 - x1, size.height),
+                                        )
+                                    }
+                                    val cx = (cursor - left) / span * size.width
+                                    val middle = size.height / 2
+                                    for (index in 1..15) {
+                                        val x = size.width * index / 16
+                                        drawLine(Color.White.copy(if (index % 4 == 0) .14f else .055f),
+                                            Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                                    }
+                                    drawLine(Color.White.copy(.23f), Offset(0f, middle), Offset(size.width, middle))
+                                    val bars = (size.width / 1.7.dp.toPx()).toInt().coerceAtLeast(1)
+                                    for (i in 0 until bars) {
+                                        val x = (i + .5f) * size.width / bars
+                                        val idx = ((left + span * x / size.width) / sound.duration * samples.size)
+                                            .toInt().coerceIn(samples.indices)
+                                        val h = max(1.dp.toPx(), samples[idx] * size.height * .435f)
+                                        val ink = when {
+                                            x !in x1..x2 -> Muted.copy(.38f)
+                                            x < cx -> Color.White
+                                            else -> accent
+                                        }
+                                        drawLine(ink, Offset(x, middle - h), Offset(x, middle + h),
+                                            1.15.dp.toPx(), StrokeCap.Round)
+                                    }
+                                    for (x in listOf(x1, x2)) {
+                                        drawLine(accent, Offset(x, 0f), Offset(x, size.height), 3.dp.toPx())
+                                        drawCircle(accent, 5.dp.toPx(), Offset(x, middle))
+                                    }
+                                    drawLine(Color.White.copy(.18f), Offset(cx, 0f), Offset(cx, size.height), 8.dp.toPx())
+                                    drawLine(Color.White, Offset(cx, 0f), Offset(cx, size.height), 1.5.dp.toPx())
+                                    drawCircle(Color.White, 4.dp.toPx(), Offset(cx, 4.dp.toPx()))
                                 }
                             }
-                        } else {
-                            Canvas(
-                                Modifier.fillMaxSize()
-                                    .pointerInput(zoom, pan, start, end) {
-                                        detectTapGestures { pt ->
-                                            cursor = at(pt.x, size.width)
-                                            if (previewId != null && cursor in start..end) {
-                                                val target = ((cursor - start) / (renderedEdit?.speed ?: 1f)).toLong()
-                                                player?.seekTo(target.coerceAtLeast(0))
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (valid) "${time(start)} → ${time(end)} (${end - start} ms)"
+                                else "Enter a valid range within ${sound.duration} ms",
+                                color = if (valid) Muted else MaterialTheme.colorScheme.error,
+                                fontSize = 12.sp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (zoom > 1.05f) {
+                                Text(
+                                    "%.1f×".format(zoom),
+                                    color = accent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            key(tab) {
+                Column(Modifier.weight(1f).reveal(lift = 6).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (tab == 0) {
+                        if (sound.duration > 1) {
+                            RangeSlider(
+                                value =
+                                    start.coerceIn(0, sound.duration).toFloat()..end.coerceIn(
+                                            start.coerceIn(0, sound.duration),
+                                            sound.duration,
+                                        )
+                                        .toFloat(),
+                                onValueChange = {
+                                    stopPreview()
+                                    from = it.start.toLong().toString()
+                                    to = it.endInclusive.toLong().toString()
+                                },
+                                valueRange = 0f..sound.duration.toFloat(),
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                from,
+                                {
+                                    stopPreview()
+                                    from = it
+                                },
+                                label = { Text("Start (ms)") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                to,
+                                {
+                                    stopPreview()
+                                    to = it
+                                },
+                                label = { Text("End (ms)") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        // Non-clipping transport controls
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            FilledTonalButton(
+                                enabled = valid && player != null,
+                                onClick = { if (previewId != null && !loop) stopPreview() else preview(false) },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            ) {
+                                Icon(
+                                    if (previewId != null && !loop) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                    null,
+                                    Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (previewId != null && !loop) "Stop" else "Preview selection")
+                            }
+                            FilledTonalButton(
+                                enabled = valid && player != null,
+                                onClick = { if (loop) stopPreview() else preview(true) },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            ) {
+                                Icon(
+                                    if (loop) Icons.Rounded.Stop else Icons.Rounded.Repeat,
+                                    null,
+                                    Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (loop) "Stop loop" else "Loop A–B")
+                            }
+                            var loopMenu by remember { mutableStateOf(false) }
+                            Box {
+                                val loopText = if (loopCountOption < 0) "∞" else "${loopCountOption}×"
+                                OutlinedButton(
+                                    onClick = { loopMenu = true },
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                ) {
+                                    Text("Repeat: $loopText")
+                                }
+                                DropdownMenu(loopMenu, { loopMenu = false }) {
+                                    listOf(
+                                            -1 to "Infinite",
+                                            1 to "1 time",
+                                            2 to "2 times",
+                                            5 to "5 times",
+                                            10 to "10 times",
+                                            25 to "25 times",
+                                        )
+                                        .forEach { (count, label) ->
+                                            DropdownMenuItem(
+                                                text = { Text(label) },
+                                                onClick = {
+                                                    loopCountOption = count
+                                                    loopMenu = false
+                                                    if (loop) preview(true)
+                                                },
+                                            )
+                                        }
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    stopPreview()
+                                    from = "0"
+                                    to = sound.duration.toString()
+                                    zoom = 1f
+                                    pan = 0f
+                                },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            ) {
+                                Text("Reset range")
+                            }
+                        }
+                    }
+                    if (tab == 1) {
+                        SegmentBar(listOf("A · Original", "B · Edited"), if (original) 0 else 1,
+                            enabled = valid && player != null && job == null) { side ->
+                            if (side == 0) preview(false, bypass = true)
+                            else if (needsRender) render("Preview") else preview(false)
+                        }
+                        // Grouped audio controls card
+                        Surface(
+                            color = Panel,
+                            shape = RoundedCornerShape(20.dp),
+                            border = BorderStroke(Dp.Hairline, Color.White.copy(alpha = .08f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Label("Audio controls")
+                                    Spacer(Modifier.weight(1f))
+                                    TextButton(
+                                        onClick = { applyPreset("Original") },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    ) {
+                                        Text("Reset all", fontSize = 12.sp)
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                ValueSlider("Speed", "%.2f×".format(speed), speed, .5f..2f, "Live") {
+                                    activePreset = "Custom"
+                                    speed = it
+                                    adjustLive()
+                                }
+                                ValueSlider("Pitch", "%+.1f st".format(pitch), pitch, -12f..12f, "Live") {
+                                    activePreset = "Custom"
+                                    pitch = it
+                                    adjustLive()
+                                }
+                                ValueSlider("Bass", "%.1f dB".format(bass), bass, 0f..15f) {
+                                    activePreset = "Custom"
+                                    bass = it
+                                }
+                                ValueSlider("Gain", "%.1f dB".format(gain), gain, -12f..12f) {
+                                    activePreset = "Custom"
+                                    gain = it
+                                }
+                                ValueSlider("Reverb", "%.0f%%".format(reverb * 100), reverb, 0f..1f) {
+                                    activePreset = "Custom"
+                                    reverb = it
+                                }
+                                ValueSlider("Fade in", "%.1f s".format(fi), fi, 0f..5f) {
+                                    activePreset = "Custom"
+                                    fi = it
+                                }
+                                ValueSlider("Fade out", "%.1f s".format(fo), fo, 0f..5f) {
+                                    activePreset = "Custom"
+                                    fo = it
+                                }
+                            }
+                        }
+                        if (needsRender) {
+                            Surface(
+                                color = accent.copy(alpha = .12f),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(Dp.Hairline, accent.copy(alpha = .28f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.AutoAwesome,
+                                        null,
+                                        tint = accent,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        "Live preview plays Speed & Pitch. Tap Preview effects to hear bass, reverb, gain or fades.",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .88f),
+                                    )
+                                }
+                            }
+                        }
+
+                        // Quick presets
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Label("Presets")
+                                Spacer(Modifier.weight(1f))
+                                TextButton(
+                                    onClick = { showCustomPresets = !showCustomPresets },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                ) {
+                                    Text(if (showCustomPresets) "Hide custom" else "Custom presets", fontSize = 12.sp)
+                                }
+                            }
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                listOf(
+                                        "Original",
+                                        "Bass Boosted",
+                                        "Deep Bass",
+                                        "Slowed",
+                                        "Slowed + Reverb",
+                                        "Sped Up",
+                                        "Slowed + Bass Boosted",
+                                        "Atmospheric",
+                                    )
+                                    .forEach { preset ->
+                                        val icon = when (preset) {
+                                            "Original" -> Icons.Rounded.MusicNote
+                                            "Bass Boosted" -> Icons.Rounded.Speaker
+                                            "Deep Bass" -> Icons.Rounded.GraphicEq
+                                            "Slowed" -> Icons.Rounded.SlowMotionVideo
+                                            "Slowed + Reverb" -> Icons.Rounded.Waves
+                                            "Sped Up" -> Icons.Rounded.Speed
+                                            "Slowed + Bass Boosted" -> Icons.Rounded.Equalizer
+                                            else -> Icons.Rounded.AutoAwesome
+                                        }
+                                        val selected = activePreset == preset
+                                        val tint by animateColorAsState(if (selected) accent else Muted,
+                                            if (LocalMotion.current) tween(180) else snap(), label = "Preset color")
+                                        Surface(onClick = { tick(); applyPreset(preset) }, shape = RoundedCornerShape(16.dp),
+                                            color = tint.copy(if (selected) .19f else .07f),
+                                            border = BorderStroke(Dp.Hairline, tint.copy(if (selected) .54f else .2f))) {
+                                            Column(Modifier.widthIn(min = 84.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                Icon(icon, null, Modifier.size(21.dp), tint = tint)
+                                                Text(preset, color = if (selected) tint else Color.White,
+                                                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                             }
                                         }
                                     }
-                                    .pointerInput(sound.id) {
-                                        detectTransformGestures { _, delta, factor, _ ->
-                                            zoom = (zoom * factor).coerceIn(1f, 16f)
-                                            if (zoom > 1)
-                                                pan =
-                                                    (pan - delta.x / size.width / (zoom - 1))
-                                                        .coerceIn(0f, 1f)
+                            }
+                            AnimatedVisibility(showCustomPresets,
+                                enter = if (motion) androidx.compose.animation.fadeIn(tween(180)) else androidx.compose.animation.EnterTransition.None,
+                                exit = if (motion) androidx.compose.animation.fadeOut(tween(120)) else androidx.compose.animation.ExitTransition.None) {
+                                val dao = app.db.library()
+                                val presets by remember { dao.presets() }.collectAsState(emptyList())
+                                var presetName by rememberSaveable { mutableStateOf("") }
+                                Surface(
+                                    color = Panel,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                ) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            OutlinedTextField(
+                                                presetName,
+                                                { presetName = it },
+                                                label = { Text("Custom preset name") },
+                                                singleLine = true,
+                                                shape = RoundedCornerShape(14.dp),
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            FilledTonalButton(
+                                                enabled = presetName.isNotBlank(),
+                                                onClick = {
+                                                    val p = Preset(
+                                                        presetName.trim(),
+                                                        speed,
+                                                        pitch,
+                                                        bass,
+                                                        gain,
+                                                        reverb,
+                                                        fi,
+                                                        fo,
+                                                    )
+                                                    scope.launch { dao.save(p) }
+                                                    activePreset = p.name
+                                                    presetName = ""
+                                                },
+                                                shape = CircleShape,
+                                            ) {
+                                                Text("Save")
+                                            }
+                                        }
+                                        if (presets.isEmpty()) {
+                                            Text("No custom presets saved yet.", color = Muted, fontSize = 12.sp)
+                                        } else {
+                                            presets.forEach { p ->
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    TextButton(
+                                                        onClick = {
+                                                            activePreset = p.name
+                                                            speed = p.speed
+                                                            pitch = p.pitch
+                                                            bass = p.bass
+                                                            gain = p.gain
+                                                            reverb = p.reverb
+                                                            fi = p.fadeIn
+                                                            fo = p.fadeOut
+                                                        },
+                                                        modifier = Modifier.weight(1f),
+                                                    ) {
+                                                        Text(p.name, Modifier.fillMaxWidth())
+                                                    }
+                                                    IconButton(onClick = { scope.launch { dao.remove(p) } }) {
+                                                        Icon(Icons.Rounded.DeleteOutline, "Delete preset", tint = Muted)
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
-                            ) {
-                                val samples = peaks!!
-                                val x1 =
-                                    ((start - left) / span * size.width).coerceIn(0f, size.width)
-                                val x2 =
-                                    ((end - left) / span * size.width).coerceIn(0f, size.width)
-                                if (x2 > x1) {
-                                    drawRect(
-                                        accent.copy(alpha = .16f),
-                                        Offset(x1, 0f),
-                                        Size(x2 - x1, size.height),
-                                    )
                                 }
-                                for (x in 0 until size.width.toInt() step 3) {
-                                    val idx =
-                                        ((left + span * x / size.width) /
-                                                sound.duration *
-                                                samples.size)
-                                            .toInt()
-                                            .coerceIn(samples.indices)
-                                    val h = max(2f, samples[idx] * size.height * .44f)
-                                    drawLine(
-                                        if (x.toFloat() in x1..x2) accent
-                                        else Muted.copy(alpha = .45f),
-                                        Offset(x.toFloat(), size.height / 2 - h),
-                                        Offset(x.toFloat(), size.height / 2 + h),
-                                        3f,
-                                    )
-                                }
-                                for (x in listOf(x1, x2)) {
-                                    drawLine(
-                                        accent,
-                                        Offset(x, 0f),
-                                        Offset(x, size.height),
-                                        4f,
-                                    )
-                                }
-                                val cx = (cursor - left) / span * size.width
-                                drawLine(
-                                    Color.White,
-                                    Offset(cx, 0f),
-                                    Offset(cx, size.height),
-                                    2.5f,
-                                )
                             }
                         }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (valid) "${time(start)} → ${time(end)} (${end - start} ms)"
-                            else "Enter a valid range within ${sound.duration} ms",
-                            color = if (valid) Muted else MaterialTheme.colorScheme.error,
-                            fontSize = 12.sp,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (zoom > 1.05f) {
-                            Text(
-                                "%.1f×".format(zoom),
-                                color = accent,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                    if (sound.duration > 1) {
-                        RangeSlider(
-                            value =
-                                start.coerceIn(0, sound.duration).toFloat()..end.coerceIn(
-                                        start.coerceIn(0, sound.duration),
-                                        sound.duration,
-                                    )
-                                    .toFloat(),
-                            onValueChange = {
-                                stopPreview()
-                                from = it.start.toLong().toString()
-                                to = it.endInclusive.toLong().toString()
-                            },
-                            valueRange = 0f..sound.duration.toFloat(),
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            from,
-                            {
-                                stopPreview()
-                                from = it
-                            },
-                            label = { Text("Start (ms)") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            to,
-                            {
-                                stopPreview()
-                                to = it
-                            },
-                            label = { Text("End (ms)") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
 
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(previewId != null && original, { preview(false, bypass = true) },
-                    { Text("A · Original") }, enabled = valid && player != null && job == null)
-                FilterChip(previewId != null && !original, {
-                    if (needsRender) render("Preview") else preview(false)
-                }, { Text("B · Edited") }, enabled = valid && player != null && job == null)
-            }
-            Text(if (needsRender) "B renders the selected effects before playback." else "B previews speed and pitch live.", color = Muted, fontSize = 12.sp)
-            // Non-clipping transport controls
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                FilledTonalButton(
-                    enabled = valid && player != null,
-                    onClick = { if (previewId != null && !loop) stopPreview() else preview(false) },
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                ) {
-                    Icon(
-                        if (previewId != null && !loop) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                        null,
-                        Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (previewId != null && !loop) "Stop" else "Preview selection")
-                }
-                FilledTonalButton(
-                    enabled = valid && player != null,
-                    onClick = { if (loop) stopPreview() else preview(true) },
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                ) {
-                    Icon(
-                        if (loop) Icons.Rounded.Stop else Icons.Rounded.Repeat,
-                        null,
-                        Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (loop) "Stop loop" else "Loop A–B")
-                }
-                var loopMenu by remember { mutableStateOf(false) }
-                Box {
-                    val loopText = if (loopCountOption < 0) "∞" else "${loopCountOption}×"
-                    OutlinedButton(
-                        onClick = { loopMenu = true },
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    ) {
-                        Text("Repeat: $loopText")
                     }
-                    DropdownMenu(loopMenu, { loopMenu = false }) {
-                        listOf(
-                                -1 to "Infinite",
-                                1 to "1 time",
-                                2 to "2 times",
-                                5 to "5 times",
-                                10 to "10 times",
-                                25 to "25 times",
-                            )
-                            .forEach { (count, label) ->
-                                DropdownMenuItem(
-                                    text = { Text(label) },
-                                    onClick = {
-                                        loopCountOption = count
-                                        loopMenu = false
-                                        if (loop) preview(true)
-                                    },
-                                )
-                            }
-                    }
-                }
-                OutlinedButton(
-                    onClick = {
-                        stopPreview()
-                        from = "0"
-                        to = sound.duration.toString()
-                        zoom = 1f
-                        pan = 0f
-                    },
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                ) {
-                    Text("Reset range")
-                }
-            }
-
-            if (needsRender) {
-                Surface(
-                    color = accent.copy(alpha = .12f),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(Dp.Hairline, accent.copy(alpha = .28f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            Icons.Rounded.AutoAwesome,
-                            null,
-                            tint = accent,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "Live preview plays Speed & Pitch. Tap Preview effects to hear bass, reverb, gain or fades.",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .88f),
-                        )
-                    }
-                }
-            }
-
-            // Quick presets
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Label("Presets")
-                    Spacer(Modifier.weight(1f))
-                    TextButton(
-                        onClick = { showCustomPresets = !showCustomPresets },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    ) {
-                        Text(if (showCustomPresets) "Hide custom" else "Custom presets", fontSize = 12.sp)
-                    }
-                }
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf(
-                            "Original",
-                            "Bass Boosted",
-                            "Deep Bass",
-                            "Slowed",
-                            "Slowed + Reverb",
-                            "Sped Up",
-                            "Slowed + Bass Boosted",
-                            "Atmospheric",
-                        )
-                        .forEach { preset ->
-                            FilterChip(
-                                selected = activePreset == preset,
-                                onClick = { applyPreset(preset) },
-                                label = { Text(preset) },
-                                shape = CircleShape,
-                            )
-                        }
-                }
-                AnimatedVisibility(showCustomPresets) {
-                    val dao = app.db.library()
-                    val presets by remember { dao.presets() }.collectAsState(emptyList())
-                    var presetName by rememberSaveable { mutableStateOf("") }
-                    Surface(
-                        color = Panel,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    ) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
+                    if (tab == 2) {
+                        // Export card
+                        Surface(
+                            color = Panel,
+                            shape = RoundedCornerShape(20.dp),
+                            border = BorderStroke(Dp.Hairline, Color.White.copy(alpha = .08f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Label("Format and destination")
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("m4a", "wav", "mp3").forEach {
+                                        FilterChip(
+                                            selected = format == it,
+                                            onClick = { format = it },
+                                            label = { Text(it.uppercase()) },
+                                            shape = CircleShape,
+                                        )
+                                    }
+                                }
+                                if (format != "wav") {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf(128, 192, 256).forEach {
+                                            FilterChip(
+                                                selected = quality == it,
+                                                onClick = { quality = it },
+                                                label = { Text("$it kb/s") },
+                                                shape = CircleShape,
+                                            )
+                                        }
+                                    }
+                                }
                                 OutlinedTextField(
-                                    presetName,
-                                    { presetName = it },
-                                    label = { Text("Custom preset name") },
+                                    outputTitle,
+                                    { outputTitle = it },
+                                    label = { Text("Export title") },
                                     singleLine = true,
                                     shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
-                                FilledTonalButton(
-                                    enabled = presetName.isNotBlank(),
-                                    onClick = {
-                                        val p = Preset(
-                                            presetName.trim(),
-                                            speed,
-                                            pitch,
-                                            bass,
-                                            gain,
-                                            reverb,
-                                            fi,
-                                            fo,
+                                OutlinedTextField(
+                                    outputArtist,
+                                    { outputArtist = it },
+                                    label = { Text("Export artist") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("Library", "Device", "Share").forEach {
+                                        FilterChip(
+                                            selected = destination == it,
+                                            onClick = { destination = it },
+                                            label = { Text(it) },
+                                            shape = CircleShape,
                                         )
-                                        scope.launch { dao.save(p) }
-                                        activePreset = p.name
-                                        presetName = ""
-                                    },
-                                    shape = CircleShape,
-                                ) {
-                                    Text("Save")
-                                }
-                            }
-                            if (presets.isEmpty()) {
-                                Text("No custom presets saved yet.", color = Muted, fontSize = 12.sp)
-                            } else {
-                                presets.forEach { p ->
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        TextButton(
-                                            onClick = {
-                                                activePreset = p.name
-                                                speed = p.speed
-                                                pitch = p.pitch
-                                                bass = p.bass
-                                                gain = p.gain
-                                                reverb = p.reverb
-                                                fi = p.fadeIn
-                                                fo = p.fadeOut
-                                            },
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            Text(p.name, Modifier.fillMaxWidth())
-                                        }
-                                        IconButton(onClick = { scope.launch { dao.remove(p) } }) {
-                                            Icon(Icons.Rounded.DeleteOutline, "Delete preset", tint = Muted)
-                                        }
                                     }
                                 }
                             }
                         }
                     }
+                    Spacer(Modifier.height(8.dp))
                 }
             }
-
-            // Grouped audio controls card
-            Surface(
-                color = Panel,
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(Dp.Hairline, Color.White.copy(alpha = .08f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Label("Audio controls")
-                        Spacer(Modifier.weight(1f))
-                        TextButton(
-                            onClick = { applyPreset("Original") },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        ) {
-                            Text("Reset all", fontSize = 12.sp)
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    ValueSlider("Speed", "%.2f×".format(speed), speed, .5f..2f, "Live") {
-                        activePreset = "Custom"
-                        speed = it
-                        adjustLive()
-                    }
-                    ValueSlider("Pitch", "%+.1f st".format(pitch), pitch, -12f..12f, "Live") {
-                        activePreset = "Custom"
-                        pitch = it
-                        adjustLive()
-                    }
-                    ValueSlider("Bass", "%.1f dB".format(bass), bass, 0f..15f) {
-                        activePreset = "Custom"
-                        bass = it
-                    }
-                    ValueSlider("Gain", "%.1f dB".format(gain), gain, -12f..12f) {
-                        activePreset = "Custom"
-                        gain = it
-                    }
-                    ValueSlider("Reverb", "%.0f%%".format(reverb * 100), reverb, 0f..1f) {
-                        activePreset = "Custom"
-                        reverb = it
-                    }
-                    ValueSlider("Fade in", "%.1f s".format(fi), fi, 0f..5f) {
-                        activePreset = "Custom"
-                        fi = it
-                    }
-                    ValueSlider("Fade out", "%.1f s".format(fo), fo, 0f..5f) {
-                        activePreset = "Custom"
-                        fo = it
-                    }
-                }
-            }
-
-            // Export card
-            Surface(
-                color = Panel,
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(Dp.Hairline, Color.White.copy(alpha = .08f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Label("Export")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("m4a", "wav", "mp3").forEach {
-                            FilterChip(
-                                selected = format == it,
-                                onClick = { format = it },
-                                label = { Text(it.uppercase()) },
-                                shape = CircleShape,
-                            )
-                        }
-                    }
-                    if (format != "wav") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(128, 192, 256).forEach {
-                                FilterChip(
-                                    selected = quality == it,
-                                    onClick = { quality = it },
-                                    label = { Text("$it kb/s") },
-                                    shape = CircleShape,
-                                )
-                            }
-                        }
-                    }
-                    OutlinedTextField(
-                        outputTitle,
-                        { outputTitle = it },
-                        label = { Text("Export title") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        outputArtist,
-                        { outputArtist = it },
-                        label = { Text("Export artist") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Library", "Device", "Share").forEach {
-                            FilterChip(
-                                selected = destination == it,
-                                onClick = { destination = it },
-                                label = { Text(it) },
-                                shape = CircleShape,
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
         }
-
         // Sticky bottom action bar so Preview / Save are always within reach.
         Surface(
             color = Panel.copy(alpha = .96f),
@@ -920,7 +959,8 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                             }
                         },
                         shape = CircleShape,
-                        modifier = Modifier.weight(1f).height(48.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
                         Icon(Icons.Rounded.GraphicEq, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -940,7 +980,8 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                             }
                         },
                         shape = CircleShape,
-                        modifier = Modifier.weight(1f).height(48.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
                         Text(
                             if (destination == "Library") "Save new sound" else "Export",
@@ -963,25 +1004,45 @@ private fun ValueSlider(
     badge: String? = null,
     change: (Float) -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(name, fontWeight = FontWeight.Medium)
-        if (badge != null) {
-            Spacer(Modifier.width(6.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.primary.copy(alpha = .16f),
-                shape = CircleShape,
-            ) {
-                Text(
-                    badge,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-            }
-        }
-        Spacer(Modifier.weight(1f))
-        Text(display, color = Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    val tint = when (name) {
+        "Speed" -> Color(0xFF85E9DC)
+        "Pitch" -> Color(0xFFB4BCFF)
+        "Bass" -> Color(0xFFFFAE8F)
+        "Gain" -> Color(0xFFFFD58A)
+        "Reverb" -> Color(0xFFEDA9E5)
+        else -> Color(0xFF9FCFFF)
     }
-    Slider(value, change, valueRange = range)
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val dragging by source.collectIsDraggedAsState()
+    val active = pressed || dragging
+    val amount by animateFloatAsState(if (active) 1f else 0f,
+        if (LocalMotion.current) spring(dampingRatio = .79f, stiffness = 540f) else snap(),
+        label = "Value bubble")
+    val fraction = ((value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
+    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 30.dp), contentAlignment = Alignment.CenterStart) {
+        Row(Modifier.graphicsLayer { alpha = 1f - amount }, verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(7.dp).background(tint, CircleShape))
+            Spacer(Modifier.width(8.dp))
+            Text(name, fontWeight = FontWeight.Medium)
+            if (badge != null) Text(badge, Modifier.padding(start = 8.dp), color = tint,
+                fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        }
+        val bubble = 84.dp
+        val span = (maxWidth - bubble).coerceAtLeast(0.dp)
+        val end = (maxWidth * fraction - bubble / 2).coerceIn(0.dp, span)
+        Box(Modifier.width(bubble).offset { IntOffset((span + (end - span) * amount).roundToPx(), 0) }
+            .graphicsLayer {
+                translationY = 2.dp.toPx() * amount
+                scaleX = 1f + .06f * amount
+                scaleY = scaleX
+            }
+            .background(tint.copy(.10f + .17f * amount), CircleShape)
+            .padding(vertical = 3.dp), contentAlignment = Alignment.Center) {
+            Text(display, color = tint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+    Slider(value, change, valueRange = range, interactionSource = source,
+        modifier = Modifier.semantics { contentDescription = name },
+        colors = SliderDefaults.colors(thumbColor = tint, activeTrackColor = tint, inactiveTrackColor = tint.copy(.17f)))
 }
