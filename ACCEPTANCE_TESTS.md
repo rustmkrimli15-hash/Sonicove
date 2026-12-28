@@ -1,5 +1,9 @@
 # Acceptance tests
 
+## Sonicove 0.8.1 repeat fix
+
+On Android 15 x86_64 the regression test prepared a previous track, replaced it and requested two repeats. Version 0.8.0 timed out after eight wraps. After upgrading to 0.8.1, both repeat tests passed and the counted test passed again separately with exactly two wraps and repeat off. All six JVM tests passed. Lint reported 0 errors and 16 warnings. APK version, ZIP integrity and signing certificate continuity were verified. No live imports were tested.
+
 ## Sonicove 0.8.0 UI preview
 
 - Built the debug APK and instrumentation APK. All 6 JVM tests passed. Android lint reported 0 errors and 16 warnings. ZIP integrity and signature checks passed. The APK identifies as Sonicove 0.8.0 (15), package `com.tronix.app`, launcher `.MainActivity`, with the same debug certificate as 0.7.0. Installing the final APK over 0.7.0 succeeded on a temporary Android 15 x86_64 emulator.

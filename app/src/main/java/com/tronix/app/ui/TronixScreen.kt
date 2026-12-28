@@ -442,7 +442,7 @@ fun TronixScreen(
                 onSetLoop = { count ->
                     player?.sendCustomCommand(
                         SessionCommand(Playback.COMMAND_SET_LOOP, Bundle.EMPTY),
-                        bundleOf(Playback.ARG_LOOP_COUNT to count),
+                        bundleOf(Playback.ARG_LOOP_COUNT to count, Playback.ARG_LOOP_MEDIA_ID to current?.id),
                     )
                 },
             ) {

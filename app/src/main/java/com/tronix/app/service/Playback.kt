@@ -133,7 +133,7 @@ class Playback : MediaSessionService() {
                     ): ListenableFuture<SessionResult> {
                         when (customCommand.customAction) {
                             COMMAND_SET_LOOP -> {
-                                applyLoopSetting(args.getInt(ARG_LOOP_COUNT, 0))
+                                applyLoopSetting(args.getInt(ARG_LOOP_COUNT, 0), args.getString(ARG_LOOP_MEDIA_ID))
                                 return Futures.immediateFuture(
                                     SessionResult(SessionResult.RESULT_SUCCESS)
                                 )
@@ -179,10 +179,8 @@ class Playback : MediaSessionService() {
                         if (activeLoopMediaId == null) {
                             activeLoopMediaId = mediaItem?.mediaId
                         } else if (mediaItem?.mediaId != activeLoopMediaId) {
-                            loopTotal = 0
-                            loopRemaining = 0
-                            activeLoopMediaId = null
-                            publishLoopExtras()
+                            // Clearing only the counters leaves ExoPlayer repeating forever.
+                            applyLoopSetting(0, null)
                         }
                     }
                 }
@@ -256,7 +254,7 @@ class Playback : MediaSessionService() {
         }
     }
 
-    private fun applyLoopSetting(count: Int) {
+    private fun applyLoopSetting(count: Int, mediaId: String?) {
         when {
             count == 0 -> {
                 loopTotal = 0
@@ -279,7 +277,9 @@ class Playback : MediaSessionService() {
             count > 0 -> {
                 loopTotal = count
                 loopRemaining = count
-                activeLoopMediaId = player.currentMediaItem?.mediaId
+                // The controller may already show a new track while Media3 is still
+                // applying its playlist replacement in the service.
+                activeLoopMediaId = mediaId ?: player.currentMediaItem?.mediaId
                 setRepeatModeInternal(Player.REPEAT_MODE_ONE)
             }
         }
@@ -326,6 +326,7 @@ class Playback : MediaSessionService() {
         const val COMMAND_SET_LOOP = "com.tronix.app.SET_LOOP"
         const val COMMAND_SET_SKIP_SILENCE = "com.tronix.app.SET_SKIP_SILENCE"
         const val COMMAND_SET_RESUME_POSITION = "com.tronix.app.SET_RESUME_POSITION"
+        const val ARG_LOOP_MEDIA_ID = "loop_media_id"
         const val ARG_LOOP_COUNT = "loop_count"
         const val ARG_ENABLED = "enabled"
         const val EXTRA_LOOP_TOTAL = "loop_total"

@@ -1,5 +1,9 @@
 # Changes
 
+## Sonicove 0.8.1 preview
+
+- Fixes counted repeats continuing past the selected count after switching tracks.
+
 ## Sonicove 0.8.0 preview
 
 - Under Settings → Appearance → Colors, choose Liquid Glass or Frosted Glass and adjust transparency. The preview, mini-player and Now Playing share the same surface. Motion groups the glow speed, intensity and Reduce motion controls.

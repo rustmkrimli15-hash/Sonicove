@@ -131,12 +131,22 @@ class RepeatPlaybackTest {
                 controller.pause()
                 controller.shuffleModeEnabled = false
                 controller.setMediaItem(
+                    MediaItem.Builder().setMediaId("previous").setUri(android.net.Uri.fromFile(audio)).build()
+                )
+                controller.prepare()
+            }
+            withTimeoutOrNull(5000) {
+                while (withContext(Dispatchers.Main) { controller.playbackState != Player.STATE_READY }) delay(30)
+                true
+            }.let { assertEquals("Previous track must be ready", true, it) }
+            withContext(Dispatchers.Main) {
+                controller.setMediaItem(
                     MediaItem.Builder().setMediaId("finite-0")
                         .setUri(android.net.Uri.fromFile(audio)).build()
                 )
                 controller.sendCustomCommand(
                     SessionCommand(Playback.COMMAND_SET_LOOP, Bundle.EMPTY),
-                    bundleOf(Playback.ARG_LOOP_COUNT to 2),
+                    bundleOf(Playback.ARG_LOOP_COUNT to 2, Playback.ARG_LOOP_MEDIA_ID to controller.currentMediaItem?.mediaId),
                 )
                 controller.prepare()
                 controller.play()
