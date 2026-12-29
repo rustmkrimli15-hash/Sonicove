@@ -13,13 +13,14 @@
         <provider android:name="androidx.core.content.FileProvider" android:authorities="com.tronix.app.files" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/share_paths"/>
         </provider>
-        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
+        <activity android:name=".MainActivity" android:screenOrientation="portrait" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
         <activity
             android:name=".ShareActivity"
+            android:screenOrientation="portrait"
             android:exported="true"
             android:theme="@style/TronixShareTheme"
             android:taskAffinity=""

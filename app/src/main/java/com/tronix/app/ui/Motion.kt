@@ -3,6 +3,10 @@ package com.tronix.app.ui
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -29,6 +33,16 @@ internal fun rememberTick(): () -> Unit {
     return remember(view) {
         { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); Unit }
     }
+}
+
+@Composable
+internal fun Modifier.pressAction(action: () -> Unit): Modifier {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale = animateFloatAsState(if (pressed && LocalMotion.current) .963f else 1f,
+        if (LocalMotion.current) spring(.76f, 760f) else snap(), label = "Press feedback")
+    return graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+        .clickable(source, LocalIndication.current, onClick = action)
 }
 
 // Read the progress on the graphics layer so entering a section doesn't remeasure its children.
@@ -70,7 +84,7 @@ internal fun AmbientLight(
         val mixed = wash(detail)
         onDrawBehind {
             val t = orbit?.value ?: 0f
-            val pulse = if (animate) energy.value * (.12f + .10f * sin(t * 3f)) else 0f
+            val pulse = if (animate) energy.value * (.08f + .055f * sin(t * 2f) + .025f * cos(t * 3f)) else 0f
             val light = (strength * (1f + pulse)).coerceIn(0f, 1.55f)
             fun pool(brush: Brush, x: Float, y: Float, alpha: Float) {
                 translate(x * size.width, y * size.height) {
@@ -78,8 +92,8 @@ internal fun AmbientLight(
                 }
             }
             if (animate) {
-                pool(primary, .38f + .39f * cos(t), .15f + .17f * sin(t), .34f)
-                pool(secondary, .57f + .43f * sin(t * 2 / 3), .79f + .18f * cos(t * 4 / 3), .28f)
+                pool(primary, .46f + .34f * cos(t) + .08f * sin(t * 2 / 3), .20f + .20f * sin(t), .35f)
+                pool(secondary, .53f + .40f * sin(t * 2 / 3), .75f + .22f * cos(t + .7f), .29f)
                 pool(mixed, .5f + .47f * sin(t * 4 / 3 + .8f), .48f + .25f * cos(t), .17f)
             } else {
                 pool(primary, .17f, .06f, .22f)
@@ -106,7 +120,7 @@ internal fun PlayingBars(color: Color, motion: Boolean = LocalMotion.current) {
 
 @Composable
 internal fun ProgressLight(progress: Float, accent: Color, modifier: Modifier, motion: Boolean) {
-    val shown = animateFloatAsState(progress, if (motion) tween(310, easing = LinearEasing) else snap(),
+    val shown = animateFloatAsState(progress, if (motion) tween(200, easing = LinearEasing) else snap(),
         label = "Mini progress")
     Canvas(modifier.height(10.dp)) {
         val x = shown.value * size.width
@@ -126,7 +140,7 @@ internal fun PlaybackWave(
     samples: FloatArray, position: Float, accent: Color, moving: Boolean, glowing: Boolean,
 ) {
     val companion = LocalCompanionColor.current
-    val smooth = animateFloatAsState(position, if (moving) tween(250, easing = LinearEasing) else snap(),
+    val smooth = animateFloatAsState(position, if (moving) tween(150, easing = LinearEasing) else snap(),
         label = "Waveform playback position")
     val motion = LocalMotion.current
     val entrance = remember(samples, motion) { Animatable(if (motion) 0f else 1f) }
@@ -139,15 +153,19 @@ internal fun PlaybackWave(
         }
     }) {
         val head = (size.width - 4.dp.toPx()).coerceAtLeast(0f) * smooth.value + 2.dp.toPx()
-        val count = (size.width / 2.9.dp.toPx()).toInt().coerceAtLeast(1)
+        val count = (size.width / 3.6.dp.toPx()).toInt().coerceAtLeast(1)
         for (i in 0 until count) {
             val x = (i + .5f) * size.width / count
             val proximity = (1f - abs(x - head) / 16.dp.toPx()).coerceAtLeast(0f)
-            val h = center.y * samples[i * samples.size / count].coerceIn(.06f, 1f) *
+            val from = i * samples.size / count
+            val end = ((i + 1) * samples.size / count).coerceAtLeast(from + 1)
+            var peak = 0f
+            for (j in from until end) peak = max(peak, samples[j])
+            val h = center.y * peak.coerceIn(.07f, 1f) *
                 (.77f + .18f * proximity) * entrance.value
-            val tint = if (x <= head) lerp(companion, accent, i.toFloat() / count) else Color.White.copy(.33f)
+            val tint = if (x <= head) lerp(companion, accent, i.toFloat() / count) else Color.White.copy(.27f)
             drawLine(lerp(tint, Color.White, proximity * .45f),
-                Offset(x, center.y - h), Offset(x, center.y + h), 1.8.dp.toPx(), StrokeCap.Round)
+                Offset(x, center.y - h), Offset(x, center.y + h), 2.1.dp.toPx(), StrokeCap.Round)
         }
         drawLine(Color.White, Offset(head, 2.dp.toPx()), Offset(head, size.height - 2.dp.toPx()),
             3.dp.toPx(), StrokeCap.Round)

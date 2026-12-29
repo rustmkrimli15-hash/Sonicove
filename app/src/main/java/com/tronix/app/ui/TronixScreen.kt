@@ -165,7 +165,7 @@ fun TronixScreen(
     val motion = !reduced && (scope.coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) > 0f
     val accent by androidx.compose.animation.animateColorAsState(
         if (dynamic) artwork?.tint ?: prefs.accentTheme.color else prefs.accentTheme.color,
-        if (motion) androidx.compose.animation.core.tween(400) else androidx.compose.animation.core.snap(),
+        if (motion) androidx.compose.animation.core.tween(570) else androidx.compose.animation.core.snap(),
         label = "Artwork accent",
     )
     val playing = remember(revision, player) { player != null && !Util.shouldShowPlayButton(player) }
@@ -204,8 +204,7 @@ fun TronixScreen(
         collapseToMini = collapsing
         if (destination == "Editor") previousEditor = page
         if (destination == "Import" && page != "Import") previousImport = page
-        if (destination != "Library") searching = false
-        if (hasFloatingNavigation(destination) && destination != "Library") query = ""
+        if (destination != "Library") { searching = false; query = "" }
         page = destination
         backCallback.isEnabled = destination != "Home"
     }
@@ -216,11 +215,11 @@ fun TronixScreen(
     }
     fun back() {
         when {
-            searching -> searching = false
+            searching -> { searching = false; query = "" }
             page == "Editor" -> show(previousEditor)
             page == "Queue" -> {
                 if (underPlayer == "Queue") underPlayer = "Home"
-                show("Player")
+                show(if (current != null) "Player" else underPlayer)
             }
             page == "Player" -> show(underPlayer, collapsing = true)
             page == "Import" -> show(previousImport)
@@ -362,11 +361,11 @@ fun TronixScreen(
     val bg = if (black) Color.Black else Obsidian
     val companion by androidx.compose.animation.animateColorAsState(
         if (dynamic) artwork?.companion ?: Color(0xFF82DADA) else prefs.accentTheme.color,
-        if (motion) tween(400) else androidx.compose.animation.core.snap(), label = "Secondary artwork color",
+        if (motion) tween(570) else androidx.compose.animation.core.snap(), label = "Secondary artwork color",
     )
     val detail by androidx.compose.animation.animateColorAsState(
         if (dynamic) artwork?.detail ?: Color(0xFFEE98C2) else prefs.accentTheme.color,
-        if (motion) tween(400) else androidx.compose.animation.core.snap(), label = "Artwork detail",
+        if (motion) tween(570) else androidx.compose.animation.core.snap(), label = "Artwork detail",
     )
     CompositionLocalProvider(
         LocalAppearance provides prefs,
@@ -401,6 +400,7 @@ fun TronixScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
             val basePage = if (page == "Player") underPlayer else page
+            val tabStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
             PlayerChrome(
                 page, basePage, collapseToMini, current, artwork, player, playing, revision,
                 loopTotal, loopRemaining,
@@ -414,7 +414,7 @@ fun TronixScreen(
                 searching = searching,
                 query = query,
                 onQuery = { query = it },
-                exitSearch = { searching = false },
+                exitSearch = { searching = false; query = "" },
                 search = {
                     searching = true
                     show("Library")
@@ -446,10 +446,13 @@ fun TronixScreen(
                     )
                 },
             ) {
-                Row(
+                val playlistDetail = basePage == "Playlists" && collection.isNotEmpty()
+                if (!searching) Row(
                     Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (playlistDetail)
+                        Action(Icons.AutoMirrored.Rounded.ArrowBack, "All playlists") { collection = "" }
                     if (basePage in listOf("Import", "Queue", "Editor"))
                         Action(Icons.AutoMirrored.Rounded.ArrowBack, "Back") { back() }
                     if (basePage == "Home") {
@@ -459,12 +462,32 @@ fun TronixScreen(
                     }
                     Label("SONICOVE")
                     Spacer(Modifier.weight(1f))
-                    if (!notificationsGranted && android.os.Build.VERSION.SDK_INT >= 33) {
+                    if (playlistDetail && playlists.any { it.id == collection }) {
+                        TextButton(onClick = { dialog = "Add sounds" }) {
+                            Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Add sounds")
+                        }
+                        Box {
+                            var menu by remember(collection) { mutableStateOf(false) }
+                            Action(Icons.Rounded.MoreVert, "Playlist options") { menu = true }
+                            DropdownMenu(menu, { menu = false }) {
+                                listOf("Choose cover", "Rename playlist", "Delete playlist").forEach { option ->
+                                    if (option == "Delete playlist") HorizontalDivider()
+                                    DropdownMenuItem(text = {
+                                        Text(option, color = if (option == "Delete playlist")
+                                            MaterialTheme.colorScheme.error else LocalContentColor.current)
+                                    }, onClick = { menu = false; dialog = option })
+                                }
+                            }
+                        }
+                    }
+                    if (!playlistDetail && !notificationsGranted && android.os.Build.VERSION.SDK_INT >= 33) {
                         Action(Icons.Rounded.NotificationsNone, "Enable notifications") {
                             notificationPrompt.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                         }
                     }
-                    if (basePage != "Import")
+                    if (!playlistDetail && basePage != "Import")
                         Action(Icons.Rounded.AddCircleOutline, "Import sounds") { show("Import") }
                 }
                 AnimatedContent(
@@ -483,6 +506,7 @@ fun TronixScreen(
                     },
                     label = "Page transition",
                 ) { activePage ->
+                    val screen: @Composable () -> Unit = {
                     Box(
                         Modifier.fillMaxSize().then(
                             if (activePage != basePage) Modifier.clearAndSetSemantics {} else Modifier
@@ -522,7 +546,25 @@ fun TronixScreen(
                                         batchIds = (0 until (player?.mediaItemCount ?: 0)).map { player!!.getMediaItemAt(it).mediaId }
                                         dialog = "Add to playlist"
                                     }) { Text("Save") }
-                                    TextButton(onClick = { player?.clearMediaItems() }) {
+                                    TextButton(enabled = (player?.mediaItemCount ?: 0) > 0, onClick = {
+                                        val controller = player ?: return@TextButton
+                                        val items = List(controller.mediaItemCount) { controller.getMediaItemAt(it) }
+                                        if (items.isEmpty()) return@TextButton
+                                        val index = controller.currentMediaItemIndex.coerceIn(items.indices)
+                                        val position = controller.currentPosition.coerceAtLeast(0L)
+                                        val resume = controller.playWhenReady
+                                        controller.clearMediaItems()
+                                        scope.launch {
+                                            val result = snackbar.showSnackbar("Queue cleared", "Undo",
+                                                duration = SnackbarDuration.Short)
+                                            if (result == SnackbarResult.ActionPerformed && controller.isConnected &&
+                                                controller.mediaItemCount == 0) {
+                                                controller.setMediaItems(items, index, position)
+                                                controller.prepare()
+                                                controller.playWhenReady = resume
+                                            }
+                                        }
+                                    }) {
                                         Text("Clear All", color = Muted)
                                     }
                                 }
@@ -661,7 +703,7 @@ fun TronixScreen(
                                         .mapNotNull { m -> sounds.find { it.id == m.sound } }
                             LazyColumn(
                                 modifier = Modifier.floatingEdge(),
-                                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp)
+                                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp + LocalDockInset.current)
                             ) {
                                 item {
                                     if (collection.isEmpty()) Title("Playlists")
@@ -703,36 +745,6 @@ fun TronixScreen(
                                         }
                                     }
                                 } else {
-                                    if (pl != null) item {
-                                        Button(
-                                            onClick = { dialog = "Add sounds" },
-                                            modifier = Modifier.heightIn(min = 48.dp),
-                                        ) {
-                                            Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null)
-                                            Spacer(Modifier.width(8.dp))
-                                            Text("Add sounds")
-                                        }
-                                    }
-                                    item {
-                                        FlowRow {
-                                            TextButton(onClick = { collection = "" }) {
-                                                Text("All playlists")
-                                            }
-                                            if (pl != null) {
-                                                TextButton(onClick = { dialog = "Choose cover" }) { Text("Cover") }
-                                                TextButton(
-                                                    onClick = { dialog = "Rename playlist" }
-                                                ) {
-                                                    Text("Rename")
-                                                }
-                                                TextButton(
-                                                    onClick = { dialog = "Delete playlist" }
-                                                ) {
-                                                    Text("Delete")
-                                                }
-                                            }
-                                        }
-                                    }
                                     if (group.isNotEmpty())
                                         item {
                                             Row(
@@ -745,7 +757,8 @@ fun TronixScreen(
                                                         play(group.first(), group)
                                                     },
                                                     shape = androidx.compose.foundation.shape.CircleShape,
-                                                    modifier = Modifier.weight(1f).height(46.dp),
+                                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                                    contentPadding = PaddingValues(horizontal = 6.dp),
                                                 ) {
                                                     Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
                                                     Spacer(Modifier.width(6.dp))
@@ -757,7 +770,8 @@ fun TronixScreen(
                                                         play(group.random(), group)
                                                     },
                                                     shape = androidx.compose.foundation.shape.CircleShape,
-                                                    modifier = Modifier.weight(1f).height(46.dp),
+                                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                                    contentPadding = PaddingValues(horizontal = 6.dp),
                                                 ) {
                                                     Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp))
                                                     Spacer(Modifier.width(6.dp))
@@ -767,7 +781,20 @@ fun TronixScreen(
                                         }
                                     if (group.isEmpty())
                                         item {
-                                            Text("Add sounds from your library.", color = Muted)
+                                            GlassCard(Modifier.fillMaxWidth()) {
+                                                Column(Modifier.padding(16.dp)) {
+                                                    Text(when (collection) {
+                                                        "liked" -> "Tap the heart in Now Playing to see your liked sounds here."
+                                                        "Most played" -> "Play a sound to start your listening history."
+                                                        "Never played" -> "Every sound in your library has been played."
+                                                        "Recently imported" -> "New imports appear here."
+                                                        else -> "Use Add sounds to choose tracks from your library."
+                                                    }, color = Muted)
+                                                    if (pl == null) TextButton(onClick = {
+                                                        if (sounds.isEmpty()) show("Import") else show("Library")
+                                                    }) { Text(if (sounds.isEmpty()) "Import sounds" else "Open library") }
+                                                }
+                                            }
                                         }
                                     items(group, key = { it.id }) { s ->
                                         SoundRow(
@@ -792,7 +819,7 @@ fun TronixScreen(
                                 { s, l -> play(s, l) },
                                 { batch -> player?.addMediaItems(batch.map { it.item(app) }) },
                                 { batchIds = it; selection = null; dialog = "Add to playlist" },
-                                searching, query, { query = it },
+                                searching, query, { searching = true },
                                 {
                                     selection = it
                                     dialog = "Actions"
@@ -804,6 +831,7 @@ fun TronixScreen(
                                 sounds,
                                 playlists,
                                 mosaics,
+                                remember(members) { members.groupingBy { it.playlist }.eachCount() },
                                 { added -> player?.shuffleModeEnabled = false; play(added.first(), added) },
                                 current?.id,
                                 { show("Import") },
@@ -820,6 +848,9 @@ fun TronixScreen(
                             )
                     }
                     }
+                    }
+                    if (hasFloatingNavigation(activePage)) tabStates.SaveableStateProvider(activePage, screen)
+                    else screen()
                 }
             }
         }

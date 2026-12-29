@@ -52,8 +52,8 @@ import kotlinx.coroutines.*
 @Composable
 fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boolean) {
     val tick = rememberTick()
-    var from by rememberSaveable(sound.id) { mutableStateOf("0") }
-    var to by rememberSaveable(sound.id) { mutableStateOf(sound.duration.toString()) }
+    var from by rememberSaveable(sound.id) { mutableStateOf(trimTime(0)) }
+    var to by rememberSaveable(sound.id) { mutableStateOf(trimTime(sound.duration)) }
     var speed by rememberSaveable(sound.id) { mutableFloatStateOf(1f) }
     var pitch by rememberSaveable(sound.id) { mutableFloatStateOf(0f) }
     var bass by rememberSaveable(sound.id) { mutableFloatStateOf(0f) }
@@ -88,8 +88,8 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
         }
     }
 
-    val start = from.toLongOrNull() ?: -1
-    val end = to.toLongOrNull() ?: -1
+    val start = parseTrimTime(from) ?: -1
+    val end = parseTrimTime(to) ?: -1
     val valid = start >= 0 && end <= sound.duration && end > start
     val currentEdit = Edit(
         start = start.coerceAtLeast(0),
@@ -397,6 +397,8 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
             // Waveform card
             var zoom by remember { mutableFloatStateOf(1f) }
             var pan by remember { mutableFloatStateOf(0f) }
+            val trimStart by rememberUpdatedState(start)
+            val trimEnd by rememberUpdatedState(end)
             val span = sound.duration / zoom
             val left = pan * (sound.duration - span)
             fun at(x: Float, width: Int) =
@@ -434,6 +436,38 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                             } else {
                                 Canvas(
                                     Modifier.fillMaxSize()
+                                        .pointerInput(zoom, pan, sound.id, tab) {
+                                            if (tab == 0 && sound.duration > 1) awaitEachGesture {
+                                                val down = awaitFirstDown(requireUnconsumed = false)
+                                                val a = (trimStart - left) / span * size.width
+                                                val b = (trimEnd - left) / span * size.width
+                                                val first = kotlin.math.abs(down.position.x - a) <=
+                                                    kotlin.math.abs(down.position.x - b)
+                                                val edge = if (first) a else b
+                                                if (edge in 0f..size.width.toFloat() &&
+                                                    kotlin.math.abs(down.position.x - edge) < 22.dp.toPx()) {
+                                                    // Claim a horizontal handle drag before the pan/zoom detector.
+                                                    // Leave taps, vertical scrolling and two-finger zoom untouched.
+                                                    var adjusting = false
+                                                    while (true) {
+                                                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                                        val change = event.changes.singleOrNull() ?: break
+                                                        if (!change.pressed || change.isConsumed) break
+                                                        val delta = change.position - down.position
+                                                        if (!adjusting) {
+                                                            if (kotlin.math.abs(delta.y) > viewConfiguration.touchSlop) break
+                                                            if (kotlin.math.abs(delta.x) < viewConfiguration.touchSlop) continue
+                                                            stopPreview()
+                                                            adjusting = true
+                                                        }
+                                                        change.consume()
+                                                        val ms = at(edge + delta.x, size.width)
+                                                        if (first) from = trimTime(ms.coerceAtMost((trimEnd - 1).coerceAtLeast(0)))
+                                                        else to = trimTime(ms.coerceAtLeast((trimStart + 1).coerceAtMost(sound.duration)))
+                                                    }
+                                                }
+                                            }
+                                        }
                                         .pointerInput(zoom, pan, start, end) {
                                             detectTapGestures { pt ->
                                                 cursor = at(pt.x, size.width)
@@ -487,9 +521,14 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                                         drawLine(ink, Offset(x, middle - h), Offset(x, middle + h),
                                             1.15.dp.toPx(), StrokeCap.Round)
                                     }
-                                    for (x in listOf(x1, x2)) {
+                                    if (tab == 0) for (x in listOf(x1, x2)) {
                                         drawLine(accent, Offset(x, 0f), Offset(x, size.height), 3.dp.toPx())
-                                        drawCircle(accent, 5.dp.toPx(), Offset(x, middle))
+                                        val inset = 7.dp.toPx().coerceAtMost(size.width / 2)
+                                        val handle = x.coerceIn(inset, size.width - inset)
+                                        drawLine(accent, Offset(handle, middle - 9.dp.toPx()),
+                                            Offset(handle, middle + 9.dp.toPx()), 13.dp.toPx(), StrokeCap.Round)
+                                        drawLine(Panel, Offset(handle, middle - 5.dp.toPx()),
+                                            Offset(handle, middle + 5.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
                                     }
                                     drawLine(Color.White.copy(.18f), Offset(cx, 0f), Offset(cx, size.height), 8.dp.toPx())
                                     drawLine(Color.White, Offset(cx, 0f), Offset(cx, size.height), 1.5.dp.toPx())
@@ -500,8 +539,8 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                         Spacer(Modifier.height(6.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                if (valid) "${time(start)} → ${time(end)} (${end - start} ms)"
-                                else "Enter a valid range within ${sound.duration} ms",
+                                if (valid) "${trimTime(start)} → ${trimTime(end)}"
+                                else "Use mm:ss.SSS up to ${trimTime(sound.duration)}",
                                 color = if (valid) Muted else MaterialTheme.colorScheme.error,
                                 fontSize = 12.sp,
                                 modifier = Modifier.weight(1f),
@@ -532,8 +571,8 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                                         .toFloat(),
                                 onValueChange = {
                                     stopPreview()
-                                    from = it.start.toLong().toString()
-                                    to = it.endInclusive.toLong().toString()
+                                    from = trimTime(it.start.toLong())
+                                    to = trimTime(it.endInclusive.toLong())
                                 },
                                 valueRange = 0f..sound.duration.toFloat(),
                             )
@@ -545,7 +584,7 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                                     stopPreview()
                                     from = it
                                 },
-                                label = { Text("Start (ms)") },
+                                label = { Text("Start") },
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f),
@@ -556,7 +595,7 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                                     stopPreview()
                                     to = it
                                 },
-                                label = { Text("End (ms)") },
+                                label = { Text("End") },
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f),
@@ -567,20 +606,6 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            FilledTonalButton(
-                                enabled = valid && player != null,
-                                onClick = { if (previewId != null && !loop) stopPreview() else preview(false) },
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            ) {
-                                Icon(
-                                    if (previewId != null && !loop) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                                    null,
-                                    Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (previewId != null && !loop) "Stop" else "Preview selection")
-                            }
                             FilledTonalButton(
                                 enabled = valid && player != null,
                                 onClick = { if (loop) stopPreview() else preview(true) },
@@ -629,8 +654,8 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                             OutlinedButton(
                                 onClick = {
                                     stopPreview()
-                                    from = "0"
-                                    to = sound.duration.toString()
+                                    from = trimTime(0)
+                                    to = trimTime(sound.duration)
                                     zoom = 1f
                                     pan = 0f
                                 },
@@ -717,7 +742,7 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        "Live preview plays Speed & Pitch. Tap Preview effects to hear bass, reverb, gain or fades.",
+                                        "Speed and pitch update live. Preview effects renders bass, reverb, gain and fades.",
                                         fontSize = 12.sp,
                                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = .88f),
                                     )
@@ -948,13 +973,15 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                         modifier = Modifier.padding(bottom = 8.dp),
                     )
                 }
+                if (!keyboard) Text("Output · $destination · ${format.uppercase()}", color = Muted,
+                    fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
                         enabled = valid && player != null && job == null,
                         onClick = {
                             when {
+                                previewId != null -> stopPreview()
                                 needsRender -> render("Preview")
-                                previewId != null && !original && renderedEdit == null -> stopPreview()
                                 else -> preview(false)
                             }
                         },
@@ -962,13 +989,13 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                         contentPadding = PaddingValues(horizontal = 6.dp),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
-                        Icon(Icons.Rounded.GraphicEq, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
                         Text(when {
+                            previewId != null -> "Stop"
                             needsRender -> "Preview effects"
-                            previewId != null && !original && renderedEdit == null -> "Stop"
+                            tab == 0 -> "Preview selection"
                             else -> "Live preview"
-                        }, maxLines = 1)
+                        }, fontSize = 13.sp, lineHeight = 15.sp, maxLines = 2,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     }
                     Button(
                         enabled = valid && job == null && outputTitle.isNotBlank(),
@@ -985,8 +1012,8 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                     ) {
                         Text(
                             if (destination == "Library") "Save new sound" else "Export",
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
+                            fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 15.sp,
+                            maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         )
                     }
                 }
@@ -1016,15 +1043,16 @@ private fun ValueSlider(
     val pressed by source.collectIsPressedAsState()
     val dragging by source.collectIsDraggedAsState()
     val active = pressed || dragging
+    val changed = value != if (name == "Speed") 1f else 0f
     val amount by animateFloatAsState(if (active) 1f else 0f,
         if (LocalMotion.current) spring(dampingRatio = .79f, stiffness = 540f) else snap(),
         label = "Value bubble")
     val fraction = ((value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
     BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 30.dp), contentAlignment = Alignment.CenterStart) {
         Row(Modifier.graphicsLayer { alpha = 1f - amount }, verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(7.dp).background(tint, CircleShape))
+            Box(Modifier.size(7.dp).background(if (changed) tint else Muted.copy(.42f), CircleShape))
             Spacer(Modifier.width(8.dp))
-            Text(name, fontWeight = FontWeight.Medium)
+            Text(name, fontWeight = FontWeight.Medium, color = if (changed) tint else LocalContentColor.current)
             if (badge != null) Text(badge, Modifier.padding(start = 8.dp), color = tint,
                 fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         }

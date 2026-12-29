@@ -1,5 +1,12 @@
 # Acceptance tests
 
+## Sonicove 0.8.5 UI preview
+
+- All 8 JVM tests passed, including all 24 greeting hours and trim timestamp conversions. Lint reported 0 errors and 22 warnings, including warnings about fixed portrait orientation and the translucent share activity. Verified the 0.8.5 (17) APK, ZIP integrity, both portrait declarations and the same signing certificate as 0.8.1. The in-place upgrade succeeded on Android 15 x86_64.
+- After emulator disconnects, all 6 UI cases passed in separate runs. At 392 × 850 the Library scrolled behind Liquid Glass, the navigation bar hid and returned on reverse scroll, the mini-player moved with it, and the final row menu cleared the player. Checked the two glass styles and saved settings, search, playback gestures, queue reorder and Undo, and editor preview restoration. The scroll test refreshes cached accessibility positions and waits for the last row to clear the player.
+- With auto-rotate on, the app stayed in portrait for both sideways sensor positions. Home showed Good night and a moon at 11:39 p.m. Dragging the waveform handles changed the selection from 00:00.000–00:15.046 to 00:03.948–00:10.384. Search showed the matching row above the keyboard at 320 × 640 and 130% font size.
+- All 10 FoundationTest cases passed, including both share flows, local imports, rendering, backup and extractor startup. The emulator disconnected during the subsequent repeat run. Both repeat cases passed separately on a fresh emulator. No live TikTok import, pre-Android 12 glass check or physical-device motion measurements were performed.
+
 ## Sonicove 0.8.1 repeat fix
 
 On Android 15 x86_64 the regression test prepared a previous track, replaced it and requested two repeats. Version 0.8.0 timed out after eight wraps. After upgrading to 0.8.1, both repeat tests passed and the counted test passed again separately with exactly two wraps and repeat off. All six JVM tests passed. Lint reported 0 errors and 16 warnings. APK version, ZIP integrity and signing certificate continuity were verified. No live imports were tested.

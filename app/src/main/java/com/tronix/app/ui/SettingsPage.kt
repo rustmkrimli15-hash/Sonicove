@@ -25,6 +25,8 @@ import androidx.datastore.preferences.core.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -76,19 +78,20 @@ internal fun SettingsPage(
     }
 
     val tick = rememberTick()
+    val menuScroll = rememberScrollState()
     var destination by rememberSaveable { mutableStateOf("") }
     androidx.activity.compose.BackHandler(visible && destination.isNotEmpty()) { destination = "" }
     AnimatedContent(destination, transitionSpec = {
         if (!motion) EnterTransition.None togetherWith ExitTransition.None
         else {
             val direction = if (targetState.isEmpty()) -1 else 1
-            (slideInHorizontally(tween(255)) { direction * it / 5 } + fadeIn(tween(230)))
-                .togetherWith(slideOutHorizontally(tween(200)) { -direction * it / 8 } + fadeOut(tween(150)))
+            (slideInHorizontally(tween(310)) { direction * it / 4 } + fadeIn(tween(230, 45)))
+                .togetherWith(slideOutHorizontally(tween(235)) { -direction * it / 6 } + fadeOut(tween(150)))
         }
     }, label = "Settings navigation") { page ->
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().verticalScroll(if (page.isEmpty()) menuScroll else rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp).padding(bottom = LocalDockInset.current),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (page.isEmpty()) {
@@ -99,7 +102,7 @@ internal fun SettingsPage(
                 Triple(Icons.Rounded.LibraryMusic, "Library", "Layout, sorting and listening stats"),
                 Triple(Icons.Rounded.Download, "Downloads & imports", "Import history and notifications"),
                 Triple(Icons.Rounded.Storage, "Storage & backup", "Cache, backup and restore"),
-                Triple(Icons.Rounded.Info, "About Sonicove", "Version 0.8.1 · What’s new"),
+                Triple(Icons.Rounded.Info, "About Sonicove", "Version 0.8.5 · What’s new"),
             )
             for (group in sections.chunked(3)) {
                 GlassCard(Modifier.fillMaxWidth()) {
@@ -107,7 +110,7 @@ internal fun SettingsPage(
                         group.forEachIndexed { index, (icon, name, detail) ->
                             if (index > 0) HorizontalDivider(Modifier.padding(start = 68.dp), color = Color.White.copy(.07f))
                             ListItem(
-                                modifier = Modifier.clickable { tick(); destination = name },
+                                modifier = Modifier.pressAction { tick(); destination = name },
                                 leadingContent = { IconBadge(icon, sectionColor(name)) },
                                 headlineContent = { Text(name, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) },
                                 supportingContent = { Text(detail, color = Muted, fontSize = 13.sp) },
@@ -142,7 +145,7 @@ internal fun SettingsPage(
             if (tab != 3) {
                 Label("Live preview")
                 CompositionLocalProvider(LocalAppearance provides prefs.copy(transparency = transparency)) {
-                    AppearanceSample(prefs, current, accent, visible && motion)
+                    AppearanceSample(prefs, current, player, accent, visible && motion)
                 }
             }
             key(tab) {
@@ -272,7 +275,7 @@ internal fun SettingsPage(
                                     )
                                 }
                             }
-                            if (prefs.ambientGlow && !prefs.amoled) {
+                            if (prefs.ambientGlow && !prefs.amoled) SettingsGroup {
                                 AppearanceChoices("Glow intensity", listOf(.6f, 1f, 1.35f), prefs.glowLevel,
                                     { when (it) { .6f -> "Low"; 1f -> "Medium"; else -> "High" } }
                                 ) { update(glowLevelKey, it) }
@@ -390,14 +393,18 @@ internal fun SettingsPage(
 
         }
         if (page == "Library") {
-        val minutes = sounds.sumOf { it.duration } / 60000
-        Label("Your library")
-        Text("${sounds.size} sounds · ${sounds.count { it.liked }} liked · ${minutes / 60}h ${minutes % 60}m")
-        Label("Listening statistics")
-        Text("${sounds.sumOf { it.plays.toLong() }} plays · ${sounds.count { it.plays > 0 }} different sounds")
-        sounds.filter { it.plays > 0 }.sortedByDescending { it.plays }.take(5).forEachIndexed { rank, track ->
-            Text("${rank+1}.  ${track.title} · ${track.plays} plays", color = Muted)
-        }
+            SettingsGroup {
+                val minutes = sounds.sumOf { it.duration } / 60000
+                Label("Your library")
+                Text("${sounds.size.countLabel("sound")} · ${sounds.count { it.liked }} liked · " +
+                    if (minutes == 0L) time(sounds.sumOf { it.duration }) else "${minutes / 60}h ${minutes % 60}m")
+                Label("Listening statistics")
+                Text("${sounds.sumOf { it.plays.toLong() }.countLabel("play")} · ${sounds.count { it.plays > 0 }.countLabel("sound")}")
+                sounds.filter { it.plays > 0 }.sortedByDescending { it.plays }.take(5).forEachIndexed { rank, track ->
+                    Text("${rank+1}.  ${track.title} · ${track.plays.countLabel("play")}", color = Muted, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis)
+                }
+            }
         
         SectionLabel("Library & display")
         GlassCard(Modifier.fillMaxWidth(), radius = 22.dp, accent = accent) {
@@ -405,7 +412,7 @@ internal fun SettingsPage(
                 ToggleRow(
                     icon = Icons.Rounded.GraphicEq,
                     title = "Show codec badge",
-                    subtitle = "Show AAC, MP3, or FLAC chip in Now Playing",
+                    subtitle = "Show the audio format in Now Playing details",
                     checked = prefs.showCodecBadge,
                     accent = accent,
                     onCheckedChange = { update(showCodecBadgeKey, it) },
@@ -510,7 +517,7 @@ internal fun SettingsPage(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "${sounds.size} sounds · ${formatSize(sounds.sumOf { it.size })}",
+                            "${sounds.size.countLabel("sound")} · ${formatSize(sounds.sumOf { it.size })}",
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 15.sp,
                         )
@@ -553,11 +560,12 @@ internal fun SettingsPage(
                 androidx.compose.foundation.Image(
                     androidx.compose.ui.res.painterResource(com.tronix.app.R.drawable.tronix_icon),
                     null, Modifier.size(76.dp).clip(RoundedCornerShape(21.dp)))
-                Text("Sonicove 0.8.1", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("Sonicove 0.8.5", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("Offline sound library", color = Muted, fontSize = 13.sp)
             }
         SectionLabel("What’s new")
         for ((version, notes) in listOf(
+            "0.8.5" to "New player layouts, smoother transitions and clearer glass styles. Search leaves more room for results, the editor shows precise timestamps, and clearing the queue has an Undo action. Home now says Good night.",
             "0.8.1" to "Fixed counted repeats continuing indefinitely after switching tracks.",
             "0.8.0" to "Choose Liquid Glass or Frosted Glass and adjust player transparency. Swipe through tracks, open Effects directly and switch between Trim, Effects and Export in the editor. Home, playlists and the queue have a fresh layout.",
             "0.7.0" to "Artwork now colors the player and moving glow. Adjust glow speed and intensity in Appearance. Home adds playlist collages, Search expands from the navigation bar, and the editor shows live slider values.",
@@ -566,7 +574,7 @@ internal fun SettingsPage(
             "0.6.1" to "Tronix became Sonicove with a new wave and sun icon.",
             "0.6.0" to "Animated ambient glow and more ways to customize Home and playback.",
         )) {
-            var expanded by rememberSaveable(version) { mutableStateOf(version == "0.8.1") }
+            var expanded by rememberSaveable(version) { mutableStateOf(version == "0.8.5") }
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -651,23 +659,35 @@ private fun sectionColor(page: String) = when (page) {
 }
 
 @Composable
-private fun AppearanceSample(prefs: TronixPrefs, sound: Sound?, accent: Color, motion: Boolean) {
+internal fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
+    GlassCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    }
+}
+
+@Composable
+private fun AppearanceSample(prefs: TronixPrefs, sound: Sound?, player: MediaController?, accent: Color, motion: Boolean) {
     val playing = LocalPlayingId.current != null
-    GlassSurface(Modifier.fillMaxWidth(), 22.dp, accent, if (prefs.amoled) Color.Black else Obsidian,
+    val position by produceState(0L, sound?.id, playing, player) {
+        do {
+            value = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+            if (playing) kotlinx.coroutines.delay(200)
+        } while (playing)
+    }
+    val duration = sound?.duration?.coerceAtLeast(1L) ?: 1L
+    val height = miniPlayerHeight(prefs, LocalDensity.current.fontScale)
+    val liquid = prefs.glassStyle == GlassStyle.Liquid
+    val progress = if (sound == null) .38f else (position.toFloat() / duration).coerceIn(0f, 1f)
+    GlassSurface(Modifier.fillMaxWidth().height(height)
+        .clearAndSetSemantics { contentDescription = "Mini-player appearance preview" },
+        if (liquid) height / 2 else 26.dp, accent, if (prefs.amoled) Color.Black else Obsidian,
         playerSurface = true, playing = playing, motion = motion) {
-        Row(Modifier.fillMaxWidth().heightIn(min = prefs.density.miniHeight.dp).padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            val cover = Modifier.size(prefs.density.rowArtwork.dp)
-            if (sound?.art != null) Cover(sound, cover, prefs.coverStyle.miniRadius)
-            else Box(cover.background(accent.copy(.22f), RoundedCornerShape(prefs.coverStyle.miniRadius.dp)),
-                contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.GraphicEq, null, tint = accent)
-            }
-            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                Text(sound?.title ?: "Sonicove", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(prefs.density.label + " · " + prefs.coverStyle.label, fontSize = 12.sp, color = Muted)
-            }
-            if (playing) PlayingBars(accent, motion) else Icon(Icons.Rounded.PlayArrow, null, tint = accent)
+        if (!liquid) ProgressLight(progress,
+            accent, Modifier.align(Alignment.BottomStart).padding(horizontal = 18.dp).fillMaxWidth(), motion)
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            MiniContent(sound, playing, position, progress, accent, motion, remember { mutableFloatStateOf(0f) }, 1,
+                showArtwork = true)
         }
     }
 }

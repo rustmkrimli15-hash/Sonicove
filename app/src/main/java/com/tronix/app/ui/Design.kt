@@ -70,7 +70,10 @@ fun formatSize(bytes: Long): String = when {
 
 @Composable
 fun Action(icon: ImageVector, label: String, enabled: Boolean = true, click: () -> Unit) {
-    IconButton(onClick = click, enabled = enabled) { Icon(icon, label) }
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    IconButton(onClick = click, enabled = enabled, interactionSource = source) {
+        PressIcon(icon, label, source, LocalMotion.current, 24.dp)
+    }
 }
 
 @Composable

@@ -1,0 +1,96 @@
+package com.tronix.app.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+internal val LocalDockInset = compositionLocalOf { 0.dp }
+internal val DockMargin = 12.dp
+internal val NavMargin = 20.dp
+internal val SearchGap = 8.dp
+
+// Only the strips under the floating controls need a blur pass. Record the page
+// once, reuse its display list and keep the controls themselves out of the blur.
+@Composable
+internal fun Modifier.dockBackdrop(
+    enabled: Boolean, miniTop: Dp, miniHeight: Dp, navTop: Dp, navHeight: Dp,
+): Modifier {
+    if (!enabled || android.os.Build.VERSION.SDK_INT < 31) return this
+    val page = rememberGraphicsLayer()
+    val glass = rememberGraphicsLayer()
+    val sigma = with(LocalDensity.current) { 8.dp.toPx() }
+    val effect = remember(sigma) { BlurEffect(sigma, sigma, TileMode.Clamp) }
+    return drawWithCache {
+        val masks = Path()
+        fun capsule(left: Dp, top: Dp, width: Dp, height: Dp) {
+            if (height <= 0.dp || width <= 0.dp) return
+            masks.addRoundRect(RoundRect(left.toPx(), top.toPx(), (left + width).toPx(),
+                (top + height).toPx(), CornerRadius(height.toPx() / 2)))
+        }
+        val width = size.width.toDp()
+        capsule(DockMargin, miniTop, width - DockMargin * 2, miniHeight)
+        val rtl = layoutDirection == LayoutDirection.Rtl
+        val tabLeft = if (rtl) NavMargin + navHeight + SearchGap else NavMargin
+        val searchLeft = if (rtl) NavMargin else width - NavMargin - navHeight
+        capsule(tabLeft, navTop, width - NavMargin * 2 - navHeight - SearchGap, navHeight)
+        capsule(searchLeft, navTop, navHeight, navHeight)
+        val top = ((if (miniHeight > 0.dp) miniTop else navTop).toPx() - sigma * 3)
+            .roundToInt().coerceAtLeast(0)
+        val strip = IntSize(size.width.roundToInt(), (size.height.roundToInt() - top).coerceAtLeast(1))
+        glass.renderEffect = effect
+        onDrawWithContent {
+            page.record { this@onDrawWithContent.drawContent() }
+            glass.record(size = strip) { translate(top = -top.toFloat()) { drawLayer(page) } }
+            clipPath(masks, ClipOp.Difference) { drawLayer(page) }
+            clipPath(masks) { translate(top = top.toFloat()) { drawLayer(glass) } }
+        }
+    }
+}
+
+// Follow deliberate vertical scrolling without consuming it or reacting to flings,
+// horizontal carousels, programmatic scrolling or small changes of direction.
+internal class DockScroll(private val threshold: Float, private val hide: (Boolean) -> Unit) :
+    NestedScrollConnection {
+    private var distance = 0f
+
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (source == NestedScrollSource.UserInput && available.y > 0f) track(available.y)
+        return Offset.Zero
+    }
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (source == NestedScrollSource.UserInput && consumed.y < 0f) track(consumed.y)
+        return Offset.Zero
+    }
+
+    private fun track(dy: Float) {
+        if (dy * distance < 0f) distance = 0f
+        distance += dy
+        if (abs(distance) >= threshold) {
+            hide(distance < 0f)
+            distance = 0f
+        }
+    }
+}

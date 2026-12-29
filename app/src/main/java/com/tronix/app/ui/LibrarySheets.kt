@@ -52,7 +52,6 @@ internal fun SoundActionsSheet(
     )
 
     ModalBottomSheet(
-        modifier = Modifier.reveal(lift = 8),
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -74,16 +73,43 @@ internal fun SoundActionsSheet(
                     Action(Icons.Rounded.Close, "Close sound actions", click = onDismiss)
                 }
             }
-            for (group in listOfNotNull(play, organize, share, playlist.takeIf { inPlaylist })) {
-                item { HorizontalDivider(Modifier.padding(vertical = 6.dp)) }
-                items(group, key = { it.label }) { action ->
-                    SheetAction(action, onAction)
+            item {
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    play.forEach { action ->
+                        FilledTonalButton(onClick = { onAction(action.label) }, modifier = Modifier.weight(1f),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+                            contentPadding = PaddingValues(vertical = 10.dp, horizontal = 2.dp)) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(action.icon, null)
+                                Text(action.label, style = MaterialTheme.typography.labelMedium,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            }
+                        }
+                    }
                 }
             }
+            items(organize, key = { it.label }) { action -> SheetAction(action, onAction) }
+            item { MoreActions("Share & export", share, onAction) }
+            if (inPlaylist) item { MoreActions("Playlist options", playlist, onAction) }
             item {
                 HorizontalDivider(Modifier.padding(vertical = 6.dp))
                 SheetAction(MenuAction("Delete sound", Icons.Rounded.DeleteOutline), onAction, true)
             }
+        }
+    }
+}
+
+@Composable
+private fun MoreActions(label: String, actions: List<MenuAction>, onAction: (String) -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    SheetAction(MenuAction(label, if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore),
+        { expanded = !expanded })
+    androidx.compose.animation.AnimatedVisibility(expanded,
+        enter = if (LocalMotion.current) androidx.compose.animation.expandVertically() else androidx.compose.animation.EnterTransition.None,
+        exit = if (LocalMotion.current) androidx.compose.animation.shrinkVertically() else androidx.compose.animation.ExitTransition.None) {
+        Column(Modifier.padding(start = 14.dp)) {
+            actions.forEach { SheetAction(it, onAction, it.label == "Remove from playlist") }
         }
     }
 }
@@ -119,7 +145,6 @@ internal fun AddSoundsSheet(
     val matches = remember(ordered, query) { ordered.filter { it.matchesSearch(query) } }
     val additions = selected.filterNotTo(mutableSetOf()) { it in members }
     ModalBottomSheet(
-        modifier = Modifier.reveal(lift = 8),
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surface,

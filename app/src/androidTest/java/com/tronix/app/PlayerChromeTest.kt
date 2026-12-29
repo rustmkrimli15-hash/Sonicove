@@ -190,8 +190,8 @@ class PlayerChromeTest {
 
             tap(node("Edit sound"))
             node("Preview selection")
-            setText("Start (ms)", "500")
-            setText("End (ms)", "1900")
+            setText("Start", "00:00.500")
+            setText("End", "00:01.900")
             clickAction("Loop A–B")
             await("loop preview running") {
                 onMain {
@@ -520,7 +520,7 @@ class PlayerChromeTest {
             await("resumed by tap") { onMain { player.isPlaying } }
 
             tap(node("Edit sound"))
-            clickAction("Live preview")
+            clickAction("Preview selection")
             await("live preview") { onMain { player.currentMediaItem?.mediaId == "preview-" + sound.id && player.isPlaying } }
             clickAction("Effects")
             node("Pitch")
@@ -572,15 +572,40 @@ class PlayerChromeTest {
             clickAction("Library")
             node("Search sounds")
             saveScreenshot("library")
+            val dockTop = node("Open Now Playing").top
+            val center = activity.resources.displayMetrics.widthPixels / 2
+            val touch = Rect(center, dockTop / 2, center + 1, dockTop / 2 + 1)
+            // Compose moves the same nodes during the slide. The accessibility cache
+            // can still hold their pre-scroll bounds after the animation finishes.
+            fun dockMoved(collapsed: Boolean): Boolean {
+                if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+                val top = bounds("Open Now Playing")?.top ?: return false
+                return if (collapsed) top > dockTop + 35 * density && bounds("Quick search") == null
+                else kotlin.math.abs(top - dockTop) <= 2 * density && bounds("Quick search") != null
+            }
+            drag(touch, -100 * density)
+            await("scroll moves the mini-player down and hides navigation") {
+                dockMoved(collapsed = true)
+            }
+            saveScreenshot("collapsed-navigation")
+            drag(touch, 155 * density)
+            await("reverse scroll restores the navigation bar") {
+                dockMoved(collapsed = false)
+            }
+            node("Library row 9")
             val scroll = generateSequence(accessibilityNode("Library row 9")) { it.parent }
                 .first { it.isScrollable }
             for (step in 1..4) {
                 if (!scroll.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) break
                 SystemClock.sleep(450)
             }
-            val last = node("Library row 1")
-            val mini = node("Open Now Playing")
-            assertTrue("Last row must clear the fade and player", last.bottom + 28 * density < mini.top)
+            // With a transparent dock the last row can first become visible behind it.
+            await("last row clears the fade and player") {
+                if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+                val last = bounds("Library row 1") ?: return@await false
+                val mini = bounds("Open Now Playing") ?: return@await false
+                last.bottom + 28 * density < mini.top
+            }
             saveScreenshot("library-end")
             val menu = Rect().also {
                 val row = generateSequence(accessibilityNode("Library row 1")) { it.parent }
@@ -617,6 +642,7 @@ class PlayerChromeTest {
             node("Reorder Library row 9")
             SystemClock.sleep(350)
             saveScreenshot("queue")
+            assertNull("No duplicate mini-player", bounds("Open Now Playing"))
             val handle = node("Reorder Library row 9")
             val target = node("Reorder Library row 8")
             drag(handle, target.exactCenterY() - handle.exactCenterY())
@@ -624,6 +650,19 @@ class PlayerChromeTest {
                 onMain {
                     player.getMediaItemAt(2).mediaId == sounds[8].id &&
                         player.currentMediaItem?.mediaId == sounds.last().id
+                }
+            }
+            onMain { player.pause() }
+            val saved = onMain { List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId } }
+            val position = onMain { player.currentPosition }
+            clickAction("Clear All")
+            await("queue cleared") { onMain { player.mediaItemCount == 0 } }
+            clickAction("Undo")
+            await("Undo restores queue order, paused position and track") {
+                onMain {
+                    !player.playWhenReady && player.currentMediaItem?.mediaId == sounds.last().id &&
+                        kotlin.math.abs(player.currentPosition - position) < 250 &&
+                        saved == List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
                 }
             }
         } finally {

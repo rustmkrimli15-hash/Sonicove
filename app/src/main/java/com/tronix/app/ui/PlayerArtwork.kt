@@ -3,7 +3,7 @@ package com.tronix.app.ui
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -33,7 +33,7 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal data class PlayerArtwork(val image: ImageBitmap, val tint: Color, val companion: Color, val detail: Color, val backdrop: ImageBitmap)
+internal data class PlayerArtwork(val image: ImageBitmap, val tint: Color, val companion: Color, val detail: Color, val backdrop: ImageBitmap, val frost: ImageBitmap)
 
 private data class CoverKey(val path: String, val edited: Long, val size: Long, val pixels: Int)
 private val covers = object : LruCache<CoverKey, Bitmap>(8 * 1024 * 1024) {
@@ -44,15 +44,15 @@ private val covers = object : LruCache<CoverKey, Bitmap>(8 * 1024 * 1024) {
 @Composable
 internal fun rememberPlayerArtwork(sound: Sound?): PlayerArtwork? {
     val context = LocalContext.current
-    val pixels = with(LocalDensity.current) { 328.dp.roundToPx().coerceIn(256, 1200) }
+    val pixels = with(LocalDensity.current) { 392.dp.roundToPx().coerceIn(256, 1200) }
     // Keep the previous artwork until the next decoding job has finished.
     val path = sound?.art
     val artwork by produceState<PlayerArtwork?>(null, sound?.id, path, pixels) {
         value = if (path == null) null else withContext(Dispatchers.IO) {
             decodeCover(File(context.filesDir, path), pixels)?.let { bitmap ->
-                val backdrop = softBackdrop(bitmap)
+                val backdrop = softBackdrop(bitmap, 56, 2)
                 val (primary, companion, detail) = artworkPalette(bitmap)
-                PlayerArtwork(bitmap.asImageBitmap(), primary, companion, detail, backdrop)
+                PlayerArtwork(bitmap.asImageBitmap(), primary, companion, detail, backdrop, softBackdrop(bitmap, 18, 4))
             }
         }
     }
@@ -75,8 +75,7 @@ internal fun decodeCover(file: File, pixels: Int): Bitmap? {
 }
 
 /** Blur a small copy once per cover rather than blurring a resizing layer every frame. */
-private fun softBackdrop(cover: Bitmap): ImageBitmap {
-    val side = 24
+private fun softBackdrop(cover: Bitmap, side: Int, radius: Int): ImageBitmap {
     val thumbnail = Bitmap.createScaledBitmap(cover, side, side, true)
     val original = IntArray(side * side)
     thumbnail.getPixels(original, 0, side, 0, 0, side, side)
@@ -88,8 +87,8 @@ private fun softBackdrop(cover: Bitmap): ImageBitmap {
         var blue = 0
         var alpha = 0
         var count = 0
-        for (row in maxOf(0, y - 3)..minOf(side - 1, y + 3)) {
-            for (column in maxOf(0, x - 3)..minOf(side - 1, x + 3)) {
+        for (row in maxOf(0, y - radius)..minOf(side - 1, y + radius)) {
+            for (column in maxOf(0, x - radius)..minOf(side - 1, x + radius)) {
                 val pixel = original[row * side + column]
                 alpha += pixel ushr 24
                 red += (pixel ushr 16) and 255
@@ -138,10 +137,15 @@ internal fun ArtworkImage(image: ImageBitmap?, radius: Dp, modifier: Modifier = 
         modifier.clip(RoundedCornerShape(radius)).background(Panel),
         contentAlignment = Alignment.Center,
     ) {
-        Crossfade(
+        val motion = LocalMotion.current
+        AnimatedContent(
             targetState = image,
-            animationSpec = tween(if (LocalMotion.current) 390 else 0),
-            label = "Artwork crossfade",
+            transitionSpec = {
+                if (motion) (fadeIn(tween(360)) + scaleIn(tween(520), initialScale = 1.09f))
+                    .togetherWith(fadeOut(tween(310)) + scaleOut(tween(410), targetScale = .96f))
+                else EnterTransition.None togetherWith ExitTransition.None
+            },
+            label = "Artwork transition",
         ) { current ->
             if (current != null) {
                 Image(current, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
