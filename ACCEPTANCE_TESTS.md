@@ -1,5 +1,11 @@
 # Acceptance tests
 
+## Sonicove 0.8.7 startup
+
+After the animation optimizations, verified both glass styles visually on Android 15. Mini-player replay, selection, scrolling and queue checks passed. The interrupted expansion drag timed out once and passed on an isolated retry. No S25 Ultra frame timing was measured.
+
+On Android 15 x86_64, upgraded 0.8.6 to the first 0.8.7 build and installed the refined build over it. Captured cold starts with an empty library and with two local sounds. At 2× animation duration the final wave stayed centered through the splash handoff, lifted above the name and faded into populated Home without an empty-library frame. Returning from the launcher reused the activity (HOT). All 8 JVM tests and both local import device tests passed. Lint reported 0 errors and 22 warnings. Verified APK 0.8.7 (19), ZIP integrity and matching 0.8.6 signing certificate. Physical devices, older Android versions and live imports were not tested.
+
 ## Sonicove 0.8.6 UI preview
 
 - All 8 JVM tests passed. Android lint reported 0 errors and 22 warnings. Verified the 0.8.6 (18) debug APK, ZIP integrity, arm64-v8a and x86_64 libraries, portrait declarations and matching 0.8.5 signing certificate. An earlier 0.8.6 build installed over 0.8.5 on Android 15 x86_64.

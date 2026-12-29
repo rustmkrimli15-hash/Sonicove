@@ -81,7 +81,7 @@ internal fun AmbientLight(
     }
     val energy = animateFloatAsState(if (playing) 1f else 0f,
         if (animate) tween(700) else snap(), label = "Playback glow")
-    Box(Modifier.fillMaxSize().drawWithCache {
+    Box(Modifier.fillMaxSize().graphicsLayer().drawWithCache {
         val radius = min(size.width, size.height * 1.6f) * .92f
         fun wash(tint: Color) = Brush.radialGradient(
             listOf(tint, tint.copy(alpha = .52f), tint.copy(alpha = 0f)), Offset.Zero, radius
@@ -116,7 +116,7 @@ internal fun PlayingBars(color: Color, motion: Boolean = LocalMotion.current) {
     val phase = if (motion) rememberInfiniteTransition(label = "Playing").animateFloat(
         0f, 6.2831855f, infiniteRepeatable(tween(1150, easing = LinearEasing)), label = "Bars"
     ) else null
-    Canvas(Modifier.size(18.dp).semantics { contentDescription = "Now playing" }) {
+    Canvas(Modifier.size(18.dp).graphicsLayer().semantics { contentDescription = "Now playing" }) {
         repeat(4) { i ->
             val h = size.height * (.50f + .32f * sin((phase?.value ?: 0f) * (1 + i % 2) + i * 2f))
             val x = size.width * (i + 1) / 5
@@ -135,33 +135,37 @@ internal fun PlaybackWave(
     val motion = LocalMotion.current
     val entrance = remember(samples, motion) { Animatable(if (motion) 0f else 1f) }
     LaunchedEffect(samples, motion) { if (motion) entrance.animateTo(1f, tween(330)) }
-    Canvas(Modifier.fillMaxWidth().height(42.dp).drawWithCache {
+    // Bin samples once per width or track, not once per display frame.
+    Box(Modifier.fillMaxWidth().height(42.dp).graphicsLayer().drawWithCache {
         val halo = Brush.radialGradient(listOf(accent.copy(.48f), accent.copy(0f)), Offset.Zero, 23.dp.toPx())
-        onDrawBehind {
-            val x = smooth.value * size.width
-            if (glowing) translate(x, center.y) { drawCircle(halo, 23.dp.toPx(), Offset.Zero) }
-        }
-    }) {
-        val head = (size.width - 4.dp.toPx()).coerceAtLeast(0f) * smooth.value + 2.dp.toPx()
         val count = (size.width / 3.6.dp.toPx()).toInt().coerceAtLeast(1)
-        for (i in 0 until count) {
-            val x = (i + .5f) * size.width / count
-            val proximity = (1f - abs(x - head) / 16.dp.toPx()).coerceAtLeast(0f)
+        val heights = FloatArray(count) { i ->
             val from = i * samples.size / count
             val end = ((i + 1) * samples.size / count).coerceAtLeast(from + 1)
             var peak = 0f
             for (j in from until end) peak = max(peak, samples[j])
-            val h = center.y * kotlin.math.sqrt(peak.coerceIn(.08f, 1f)) *
-                (.85f + .14f * proximity) * entrance.value
-            val tint = if (x <= head) lerp(companion, accent, i.toFloat() / count) else Color.White.copy(.40f)
-            drawLine(lerp(tint, Color.White, proximity * .45f),
-                Offset(x, center.y - h), Offset(x, center.y + h), 2.1.dp.toPx(), StrokeCap.Round)
+            size.height * .5f * sqrt(peak.coerceIn(.08f, 1f))
         }
-        drawLine(Color.White, Offset(head, 2.dp.toPx()), Offset(head, size.height - 2.dp.toPx()),
-            3.dp.toPx(), StrokeCap.Round)
-        if (scrubbing) {
-            drawCircle(accent.copy(.26f), 12.dp.toPx(), Offset(head, center.y))
-            drawCircle(Color.White, 6.dp.toPx(), Offset(head, center.y))
+        val played = Array(count) { lerp(companion, accent, it.toFloat() / count) }
+        onDrawBehind {
+            val haloX = smooth.value * size.width
+            if (glowing) translate(haloX, center.y) { drawCircle(halo, 23.dp.toPx(), Offset.Zero) }
+            val head = (size.width - 4.dp.toPx()).coerceAtLeast(0f) * smooth.value + 2.dp.toPx()
+            for (i in 0 until count) {
+                val x = (i + .5f) * size.width / count
+                val proximity = (1f - abs(x - head) / 16.dp.toPx()).coerceAtLeast(0f)
+                val h = heights[i] *
+                    (.85f + .14f * proximity) * entrance.value
+                val tint = if (x <= head) played[i] else Color.White.copy(.40f)
+                drawLine(lerp(tint, Color.White, proximity * .45f),
+                    Offset(x, center.y - h), Offset(x, center.y + h), 2.1.dp.toPx(), StrokeCap.Round)
+            }
+            drawLine(Color.White, Offset(head, 2.dp.toPx()), Offset(head, size.height - 2.dp.toPx()),
+                3.dp.toPx(), StrokeCap.Round)
+            if (scrubbing) {
+                drawCircle(accent.copy(.26f), 12.dp.toPx(), Offset(head, center.y))
+                drawCircle(Color.White, 6.dp.toPx(), Offset(head, center.y))
+            }
         }
-    }
+    })
 }

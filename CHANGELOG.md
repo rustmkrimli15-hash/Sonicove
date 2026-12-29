@@ -1,5 +1,10 @@
 # Changes
 
+## Sonicove 0.8.7 preview
+
+- Adds a launch animation and refines the transition into Home.
+- Optimizes glass and player animations.
+
 ## Sonicove 0.8.6 preview
 
 - Refines Liquid and Frosted Glass, the player dock and library navigation.

@@ -60,17 +60,20 @@ fun TronixScreen(
     incoming: String,
     openPlayerSignal: String = "",
     sessionExtras: Bundle = Bundle.EMPTY,
+    launch: Boolean = false,
 ) {
     val dao = app.db.library()
-    val librarySounds by remember(dao) { dao.sounds() }.collectAsState(emptyList())
+    val initialSounds by remember(dao) { dao.sounds() }.collectAsState(null)
+    val librarySounds = initialSounds.orEmpty()
     var pendingDelete by rememberSaveable { mutableStateOf("") }
     val sounds = remember(librarySounds, pendingDelete) { librarySounds.filterNot { it.id == pendingDelete } }
-    val playlists by remember(dao) { dao.playlists() }.collectAsState(emptyList())
+    val initialPlaylists by remember(dao) { dao.playlists() }.collectAsState(null)
+    val playlists = initialPlaylists.orEmpty()
     val members by remember(dao) { dao.members() }.collectAsState(emptyList())
     val history by remember(dao) { dao.history() }.collectAsState(emptyList())
     val active by app.imports.active.collectAsState()
     val scope = rememberCoroutineScope()
-    val prefs by remember {
+    val initialPrefs by remember {
         app.settings.data.map { p ->
             TronixPrefs(
                 glowLevel = (p[glowLevelKey] ?: 1f).coerceIn(.5f, 1.4f),
@@ -105,7 +108,12 @@ fun TronixScreen(
                 confirmDelete = p[confirmDeleteKey] ?: true,
             )
         }
-    }.collectAsState(TronixPrefs())
+    }.collectAsState(null)
+    val prefs = initialPrefs ?: remember { TronixPrefs() }
+    var opening by remember { mutableStateOf(launch) }
+    if (opening && incoming.isEmpty() && openPlayerSignal.isEmpty()) {
+        LaunchIntro(initialPrefs != null && initialSounds != null && initialPlaylists != null, prefs.reduceMotion) { opening = false }
+    }
     val black = prefs.amoled
     val dynamic = prefs.dynamic
     val reduced = prefs.reduceMotion

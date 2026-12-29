@@ -1,5 +1,6 @@
 <resources>
     <style name="TronixTheme" parent="TronixBaseTheme">
         <item name="android:windowSplashScreenBackground">@color/sonicove_launch</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/launch_wave</item>
     </style>
 </resources>

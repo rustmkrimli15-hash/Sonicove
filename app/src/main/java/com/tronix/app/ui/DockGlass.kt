@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -51,7 +52,9 @@ internal fun Modifier.dockBackdrop(
         if (LocalMotion.current) androidx.compose.animation.core.tween(320) else androidx.compose.animation.core.snap(),
         label = "Dock diffusion")
     val sigma = with(LocalDensity.current) { blur.dp.toPx() }
-    val effect = remember(sigma) { BlurEffect(sigma, sigma, TileMode.Clamp) }
+    // Only soften the backdrop at reduced resolution. Keep the masks and controls pixel sharp.
+    val sample = 1f / 3f
+    val effect = remember(sigma) { BlurEffect(sigma * sample, sigma * sample, TileMode.Clamp) }
     return drawWithCache {
         val masks = Path()
         fun capsule(left: Dp, top: Dp, width: Dp, height: Dp) {
@@ -73,16 +76,25 @@ internal fun Modifier.dockBackdrop(
             startY = edge - 24.dp.toPx(), endY = edge + 30.dp.toPx())
         val top = (edge - sigma * 3)
             .roundToInt().coerceAtLeast(0)
-        val strip = IntSize(size.width.roundToInt(), (size.height.roundToInt() - top).coerceAtLeast(1))
+        val strip = IntSize(kotlin.math.ceil(size.width * sample).toInt().coerceAtLeast(1),
+            kotlin.math.ceil((size.height - top) * sample).toInt().coerceAtLeast(1))
         glass.renderEffect = effect
         onDrawWithContent {
             page.record { this@onDrawWithContent.drawContent() }
-            glass.record(size = strip) { translate(top = -top.toFloat()) { drawLayer(page) } }
+            glass.record(size = strip) {
+                scale(sample, pivot = Offset.Zero) {
+                    translate(top = -top.toFloat()) { drawLayer(page) }
+                }
+            }
             clipPath(masks, ClipOp.Difference) {
                 drawLayer(page)
                 drawRect(fade)
             }
-            clipPath(masks) { translate(top = top.toFloat()) { drawLayer(glass) } }
+            clipPath(masks) {
+                translate(top = top.toFloat()) {
+                    scale(1f / sample, pivot = Offset.Zero) { drawLayer(glass) }
+                }
+            }
         }
     }
 }

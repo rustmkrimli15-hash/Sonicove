@@ -31,8 +31,12 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         if (savedInstanceState == null) receive(intent)
+        val launch = savedInstanceState == null && intent.action == Intent.ACTION_MAIN && openPlayerSignal.isEmpty() && incoming.isEmpty()
+        if (launch && android.os.Build.VERSION.SDK_INT >= 31) {
+            splashScreen.setOnExitAnimationListener { it.remove() }
+        }
         setContent {
-            TronixScreen(application as Tronix, controller, incoming, openPlayerSignal, sessionExtras)
+            TronixScreen(application as Tronix, controller, incoming, openPlayerSignal, sessionExtras, launch)
         }
     }
 

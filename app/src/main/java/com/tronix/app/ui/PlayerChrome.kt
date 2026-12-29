@@ -619,7 +619,7 @@ private fun MiniSkip(icon: ImageVector, label: String, motion: Boolean, action: 
 private fun PlaybackRing(progress: Float, accent: Color, motion: Boolean) {
     val shown = animateFloatAsState(progress.coerceIn(0f, 1f),
         if (motion) tween(200, easing = LinearEasing) else snap(), label = "Artwork progress")
-    Canvas(Modifier.size(RingSize)) {
+    Canvas(Modifier.size(RingSize).graphicsLayer()) {
         val stroke = 4.dp.toPx()
         val edge = Offset(stroke / 2, stroke / 2)
         val bounds = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke)
@@ -803,7 +803,7 @@ private fun FloatingNavigation(
                     val lensWidth = slot * (1f + extra)
                     val selection = updateTransition(page, label = "Navigation")
                     val frost = LocalAppearance.current.glassStyle == GlassStyle.Frosted
-                    val position by selection.animateFloat(transitionSpec = {
+                    val position = selection.animateFloat(transitionSpec = {
                         when {
                             !motion -> snap()
                             frost -> tween(365, easing = FastOutSlowInEasing)
@@ -819,10 +819,10 @@ private fun FloatingNavigation(
                         tabs.indexOfFirst { it.first == destination }.coerceAtLeast(0).toFloat()
                     }
                     Box(Modifier.align(Alignment.CenterStart)
-                        .offset { IntOffset((6.dp + slot * position).roundToPx(), 0) }
+                        .offset { IntOffset((6.dp + slot * position.value).roundToPx(), 0) }
                         .width(lensWidth).height(navHeight - 12.dp)
                         .graphicsLayer {
-                            val stretch = abs(position - progress.value).coerceAtMost(1f)
+                            val stretch = abs(position.value - progress.value).coerceAtMost(1f)
                             scaleX = 1f + stretch * if (frost) .06f else .16f
                             scaleY = 1f - stretch * .045f
                         }
