@@ -11,6 +11,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -48,6 +49,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun SettingsPage(
+    previewGlass: (Float?) -> Unit,
     app: Tronix,
     prefs: TronixPrefs,
     accent: Color,
@@ -80,6 +82,8 @@ internal fun SettingsPage(
     val tick = rememberTick()
     val menuScroll = rememberScrollState()
     var destination by rememberSaveable { mutableStateOf("") }
+    val revealDock = LocalRevealDock.current
+    LaunchedEffect(destination) { revealDock() }
     androidx.activity.compose.BackHandler(visible && destination.isNotEmpty()) { destination = "" }
     AnimatedContent(destination, transitionSpec = {
         if (!motion) EnterTransition.None togetherWith ExitTransition.None
@@ -98,11 +102,11 @@ internal fun SettingsPage(
             Title("Settings")
             val sections = listOf(
                 Triple(Icons.Rounded.Palette, "Appearance", "Home, colors and motion"),
-                Triple(Icons.Rounded.GraphicEq, "Playback", "Equalizer, sleep timer and crossfade"),
-                Triple(Icons.Rounded.LibraryMusic, "Library", "Layout, sorting and listening stats"),
-                Triple(Icons.Rounded.Download, "Downloads & imports", "Import history and notifications"),
+                Triple(Icons.Rounded.GraphicEq, "Playback", "EQ, timer and crossfade"),
+                Triple(Icons.Rounded.LibraryMusic, "Library", "Layout, sorting and stats"),
+                Triple(Icons.Rounded.Download, "Downloads & imports", "History and notifications"),
                 Triple(Icons.Rounded.Storage, "Storage & backup", "Cache, backup and restore"),
-                Triple(Icons.Rounded.Info, "About Sonicove", "Version 0.8.5 · What’s new"),
+                Triple(Icons.Rounded.Info, "About Sonicove", "Version 0.8.6 · What’s new"),
             )
             for (group in sections.chunked(3)) {
                 GlassCard(Modifier.fillMaxWidth()) {
@@ -140,13 +144,12 @@ internal fun SettingsPage(
         }
         if (page == "Appearance") {
             var tab by rememberSaveable { mutableIntStateOf(0) }
+            DisposableEffect(Unit) { onDispose { previewGlass(null) } }
             var transparency by remember(prefs.transparency) { mutableFloatStateOf(prefs.transparency) }
             SegmentBar(listOf("Colors", "Motion", "Layout", "Home"), tab) { tab = it }
-            if (tab != 3) {
+            if (tab != 3 && current == null) {
                 Label("Live preview")
-                CompositionLocalProvider(LocalAppearance provides prefs.copy(transparency = transparency)) {
-                    AppearanceSample(prefs, current, player, accent, visible && motion)
-                }
+                AppearanceSample(prefs, accent, visible && motion)
             }
             key(tab) {
                 Column(Modifier.reveal(lift = 6), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -161,9 +164,9 @@ internal fun SettingsPage(
                                         Text("Transparency", style = MaterialTheme.typography.titleSmall)
                                         Text("%.0f%%".format(transparency * 100), color = accent)
                                     }
-                                    Slider(transparency, { transparency = it },
+                                    Slider(transparency, { transparency = it; previewGlass(it) },
                                         modifier = Modifier.semantics { contentDescription = "Player transparency" },
-                                        onValueChangeFinished = { update(transparencyKey, transparency) })
+                                        onValueChangeFinished = { update(transparencyKey, transparency); previewGlass(null) })
                                     AppearanceChoices("Glass intensity", GlassIntensity.entries, prefs.glass, { it.label }) { choice ->
                                         update(glassKey, choice.name)
                                     }
@@ -259,7 +262,13 @@ internal fun SettingsPage(
                                     ToggleRow(
                                         icon = Icons.Rounded.Waves,
                                         title = "Animated glow",
-                                        subtitle = "Move the background light. Paused in AMOLED or Reduce motion.",
+                                        subtitle = when {
+                                            prefs.amoled -> "Paused while AMOLED black is on"
+                                            !prefs.ambientGlow -> "Turn on Ambient glow first"
+                                            !motion -> "Paused while motion is reduced"
+                                            else -> "Moves more slowly when paused"
+                                        },
+                                        enabled = prefs.ambientGlow && !prefs.amoled && motion,
                                         checked = prefs.drift,
                                         accent = accent,
                                         onCheckedChange = { update(driftKey, it) },
@@ -560,11 +569,12 @@ internal fun SettingsPage(
                 androidx.compose.foundation.Image(
                     androidx.compose.ui.res.painterResource(com.tronix.app.R.drawable.tronix_icon),
                     null, Modifier.size(76.dp).clip(RoundedCornerShape(21.dp)))
-                Text("Sonicove 0.8.5", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("Sonicove 0.8.6", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("Offline sound library", color = Muted, fontSize = 13.sp)
             }
         SectionLabel("What’s new")
         for ((version, notes) in listOf(
+            "0.8.6" to "Liquid and Frosted Glass now share playback controls. Navigation moves in one continuous slide. Quick Search checks all sounds, and returning from Import keeps your place and unfinished edits.",
             "0.8.5" to "New player layouts, smoother transitions and clearer glass styles. Search leaves more room for results, the editor shows precise timestamps, and clearing the queue has an Undo action. Home now says Good night.",
             "0.8.1" to "Fixed counted repeats continuing indefinitely after switching tracks.",
             "0.8.0" to "Choose Liquid Glass or Frosted Glass and adjust player transparency. Swipe through tracks, open Effects directly and switch between Trim, Effects and Export in the editor. Home, playlists and the queue have a fresh layout.",
@@ -574,7 +584,7 @@ internal fun SettingsPage(
             "0.6.1" to "Tronix became Sonicove with a new wave and sun icon.",
             "0.6.0" to "Animated ambient glow and more ways to customize Home and playback.",
         )) {
-            var expanded by rememberSaveable(version) { mutableStateOf(version == "0.8.5") }
+            var expanded by rememberSaveable(version) { mutableStateOf(version == "0.8.6") }
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -629,16 +639,21 @@ private fun ToggleRow(
     checked: Boolean,
     accent: Color,
     onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
 ) {
     val tick = rememberTick()
     val scale by animateFloatAsState(if (checked) 1f else .91f,
         if (LocalMotion.current) spring(dampingRatio = .56f, stiffness = 520f) else snap(), label = "Switch")
     ListItem(
+        modifier = Modifier.toggleable(checked, enabled = enabled, role = androidx.compose.ui.semantics.Role.Switch) {
+            tick()
+            onCheckedChange(it)
+        },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         leadingContent = { IconBadge(icon, accent) },
         headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
         supportingContent = { Text(subtitle, color = Muted, fontSize = 12.sp) },
-        trailingContent = { Switch(checked = checked, onCheckedChange = { tick(); onCheckedChange(it) },
+        trailingContent = { Switch(checked = checked, enabled = enabled, onCheckedChange = null,
             modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
             thumbContent = if (checked) { { Icon(Icons.Rounded.Check, null, Modifier.size(15.dp)) } } else null) },
     )
@@ -667,26 +682,14 @@ internal fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun AppearanceSample(prefs: TronixPrefs, sound: Sound?, player: MediaController?, accent: Color, motion: Boolean) {
-    val playing = LocalPlayingId.current != null
-    val position by produceState(0L, sound?.id, playing, player) {
-        do {
-            value = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
-            if (playing) kotlinx.coroutines.delay(200)
-        } while (playing)
-    }
-    val duration = sound?.duration?.coerceAtLeast(1L) ?: 1L
+private fun AppearanceSample(prefs: TronixPrefs, accent: Color, motion: Boolean) {
     val height = miniPlayerHeight(prefs, LocalDensity.current.fontScale)
-    val liquid = prefs.glassStyle == GlassStyle.Liquid
-    val progress = if (sound == null) .38f else (position.toFloat() / duration).coerceIn(0f, 1f)
     GlassSurface(Modifier.fillMaxWidth().height(height)
         .clearAndSetSemantics { contentDescription = "Mini-player appearance preview" },
-        if (liquid) height / 2 else 26.dp, accent, if (prefs.amoled) Color.Black else Obsidian,
-        playerSurface = true, playing = playing, motion = motion) {
-        if (!liquid) ProgressLight(progress,
-            accent, Modifier.align(Alignment.BottomStart).padding(horizontal = 18.dp).fillMaxWidth(), motion)
+        height / 2, accent, if (prefs.amoled) Color.Black else Obsidian,
+        playerSurface = true, motion = motion) {
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            MiniContent(sound, playing, position, progress, accent, motion, remember { mutableFloatStateOf(0f) }, 1,
+            MiniContent(null, false, .38f, accent, motion, remember { mutableFloatStateOf(0f) }, 1,
                 showArtwork = true)
         }
     }

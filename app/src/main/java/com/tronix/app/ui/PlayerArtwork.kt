@@ -132,7 +132,7 @@ private fun artworkPalette(bitmap: Bitmap): Triple<Color, Color, Color> {
 }
 
 @Composable
-internal fun ArtworkImage(image: ImageBitmap?, radius: Dp, modifier: Modifier = Modifier) {
+internal fun ArtworkImage(image: ImageBitmap?, radius: Dp, modifier: Modifier = Modifier, direction: Int = 0) {
     Box(
         modifier.clip(RoundedCornerShape(radius)).background(Panel),
         contentAlignment = Alignment.Center,
@@ -141,8 +141,10 @@ internal fun ArtworkImage(image: ImageBitmap?, radius: Dp, modifier: Modifier = 
         AnimatedContent(
             targetState = image,
             transitionSpec = {
-                if (motion) (fadeIn(tween(360)) + scaleIn(tween(520), initialScale = 1.09f))
-                    .togetherWith(fadeOut(tween(310)) + scaleOut(tween(410), targetScale = .96f))
+                if (motion) (fadeIn(tween(300)) + scaleIn(tween(430), initialScale = 1.08f) +
+                    slideInHorizontally(tween(350)) { direction * it / 10 })
+                    .togetherWith(fadeOut(tween(230)) + scaleOut(tween(320), targetScale = .96f) +
+                        slideOutHorizontally(tween(260)) { -direction * it / 12 })
                 else EnterTransition.None togetherWith ExitTransition.None
             },
             label = "Artwork transition",

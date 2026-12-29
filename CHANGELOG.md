@@ -1,5 +1,10 @@
 # Changes
 
+## Sonicove 0.8.6 preview
+
+- Refines Liquid and Frosted Glass, the player dock and library navigation.
+- Improves search return paths, editor navigation and trim selection preservation.
+
 ## Sonicove 0.8.1 preview
 
 - Fixes counted repeats continuing past the selected count after switching tracks.

@@ -394,6 +394,8 @@ class PlayerChromeTest {
             kotlinx.coroutines.withTimeout(6000) {
                 app.settings.data.first { it[transparencyKey] == .8f && it[glassStyleKey] == "Frosted" }
             }
+            node("Previous")
+            node("Next")
             saveScreenshot("frosted")
             clickAction("Subtle")
             clickAction("Layout")
@@ -469,6 +471,35 @@ class PlayerChromeTest {
             tap(node("Close search"))
             node("Quick search")
             node(sounds.last().title)
+            node("Recently added")
+            clickTab("Library")
+            await("Home closed") { bounds("Recently added") == null }
+            clickAction("Select sounds")
+            node("Finish selecting")
+            clickAction(sounds.first().title)
+            node("1")
+            clickTab("Home")
+            node("Recently added")
+            clickTab("Library")
+            node("1")
+            clickAction("Finish selecting")
+            node("Select sounds")
+            if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            dao.like(sounds.first().id)
+            clickAction("Filter")
+            // The pop-up is a separate window. Wait until the filter choices have focus.
+            SystemClock.sleep(400)
+            if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            tap(node("Liked"))
+            node("Clear filter")
+            await("filter hides the unliked sound") { bounds(sounds.first().title) == null }
+            clickAction("Quick search")
+            node("Close search")
+            setText("Search sounds", "$prefix North")
+            node(sounds.first().title)
+            clickAction("Close search")
+            node("Clear filter")
+            node("Quick search")
             clickAction("Settings")
             node("Appearance")
             saveScreenshot("sections")
@@ -485,7 +516,7 @@ class PlayerChromeTest {
     }
 
     @Test
-    fun transportAfterEditorPreview() = runBlocking {
+    fun transportAfterEditorPreview() = runBlocking<Unit> {
         val sound = fixture("Editor transport with a title that wraps to two lines", null)
         val activity = inst.startActivitySync(
             Intent(app, MainActivity::class.java)
@@ -507,6 +538,16 @@ class PlayerChromeTest {
             node("Playback position")
             SystemClock.sleep(500)
             tap(node("Edit sound"))
+            setText("Start", "00:04.784")
+            clickAction("Import sounds")
+            node("Public video link")
+            back()
+            node("Preview selection")
+            await("Import preserves the exact trim start") {
+                accessibilityNode("Start")?.text?.toString()?.contains("04.784") == true ||
+                    bounds("00:04.784 → 00:45.000") != null
+            }
+            clickAction("Reset range")
             clickAction("Preview selection")
             await("preview") { onMain { player.currentMediaItem?.mediaId == "preview-" + sound.id } }
             back()
@@ -536,6 +577,15 @@ class PlayerChromeTest {
                 player.currentMediaItem?.mediaId == sound.id && player.playbackParameters.speed == 1f &&
                     player.playbackParameters.pitch == 1f
             } }
+            clickAction("Collapse Now Playing")
+            clickAction("Import sounds")
+            node("Public video link")
+            clickAction("Open Now Playing")
+            node("NOW PLAYING")
+            back()
+            node("Public video link")
+            back()
+            node("Recently added")
         } finally {
             onMain {
                 player.clearMediaItems()
@@ -808,6 +858,13 @@ class PlayerChromeTest {
         val visible = automation.rootInActiveWindow?.let(::labels).orEmpty()
         saveScreenshot("failure")
         fail("Timed out waiting for $description. Visible labels: $visible")
+    }
+
+    private fun clickTab(label: String) {
+        // Let the outgoing heading disappear and the tab finish moving before tapping.
+        SystemClock.sleep(500)
+        if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+        tap(node(label))
     }
 
     private fun accessibilityNode(label: String): AccessibilityNodeInfo? {

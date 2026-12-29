@@ -1,5 +1,13 @@
 # Acceptance tests
 
+## Sonicove 0.8.6 UI preview
+
+- All 8 JVM tests passed. Android lint reported 0 errors and 22 warnings. Verified the 0.8.6 (18) debug APK, ZIP integrity, arm64-v8a and x86_64 libraries, portrait declarations and matching 0.8.5 signing certificate. An earlier 0.8.6 build installed over 0.8.5 on Android 15 x86_64.
+- Compared Liquid and Frosted Glass in the emulator, reduced the grain and darkened the gaps around the dock. Checked the previous and next buttons in Frosted, saved appearance choices, mini-player replay, scroll hiding and recovery, the final library row, long titles, queue reorder and Undo. At 320 × 640 with 130% text, the import action stayed above the keyboard and a 00:03.723 trim start survived visiting Import.
+- An editor preview briefly left no matching library track. Back skipped Now Playing until the empty-queue check was limited to Queue. The gesture and editor tests passed after that fix, including preview restoration, live pitch and speed, the exact 00:04.784 trim start and Import → Now Playing → Import → Home.
+- The search test caught a stale Home destination. After the correction it passed the Home and Library return paths, selection across tab changes and finding an unliked sound during a Liked filter, then restoring the filter on close.
+- All 6 UI cases passed on the final APK in separate runs. One interrupted-expansion test timed out waiting for the header to follow the drag. It passed unchanged on an isolated retry. Emulator runs were split after disconnects. All 10 foundation checks and both repeat checks passed before the final navigation correction. These included offline extractor startup. No live TikTok import, physical-device frame timing or pre-Android 12 rendering check was performed.
+
 ## Sonicove 0.8.5 UI preview
 
 - All 8 JVM tests passed, including all 24 greeting hours and trim timestamp conversions. Lint reported 0 errors and 22 warnings, including warnings about fixed portrait orientation and the translucent share activity. Verified the 0.8.5 (17) APK, ZIP integrity, both portrait declarations and the same signing certificate as 0.8.1. The in-place upgrade succeeded on Android 15 x86_64.

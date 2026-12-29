@@ -3,12 +3,15 @@ package com.tronix.app.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TileMode
@@ -26,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+internal val LocalRevealDock = compositionLocalOf<() -> Unit> { {} }
 internal val LocalDockInset = compositionLocalOf { 0.dp }
 internal val DockMargin = 12.dp
 internal val NavMargin = 20.dp
@@ -40,7 +44,13 @@ internal fun Modifier.dockBackdrop(
     if (!enabled || android.os.Build.VERSION.SDK_INT < 31) return this
     val page = rememberGraphicsLayer()
     val glass = rememberGraphicsLayer()
-    val sigma = with(LocalDensity.current) { 8.dp.toPx() }
+    val ground = if (LocalAppearance.current.amoled) Color.Black else Obsidian
+    val frosted = LocalAppearance.current.glassStyle == GlassStyle.Frosted
+    val blur by androidx.compose.animation.core.animateFloatAsState(
+        if (frosted) 17f else 7f,
+        if (LocalMotion.current) androidx.compose.animation.core.tween(320) else androidx.compose.animation.core.snap(),
+        label = "Dock diffusion")
+    val sigma = with(LocalDensity.current) { blur.dp.toPx() }
     val effect = remember(sigma) { BlurEffect(sigma, sigma, TileMode.Clamp) }
     return drawWithCache {
         val masks = Path()
@@ -56,14 +66,22 @@ internal fun Modifier.dockBackdrop(
         val searchLeft = if (rtl) NavMargin else width - NavMargin - navHeight
         capsule(tabLeft, navTop, width - NavMargin * 2 - navHeight - SearchGap, navHeight)
         capsule(searchLeft, navTop, navHeight, navHeight)
-        val top = ((if (miniHeight > 0.dp) miniTop else navTop).toPx() - sigma * 3)
+        // Dim the gaps between the floating controls without darkening the blurred image.
+        val edge = (if (miniHeight > 0.dp) miniTop else navTop).toPx()
+        val fade = Brush.verticalGradient(
+            listOf(ground.copy(0f), ground.copy(.32f), ground.copy(.94f)),
+            startY = edge - 24.dp.toPx(), endY = edge + 30.dp.toPx())
+        val top = (edge - sigma * 3)
             .roundToInt().coerceAtLeast(0)
         val strip = IntSize(size.width.roundToInt(), (size.height.roundToInt() - top).coerceAtLeast(1))
         glass.renderEffect = effect
         onDrawWithContent {
             page.record { this@onDrawWithContent.drawContent() }
             glass.record(size = strip) { translate(top = -top.toFloat()) { drawLayer(page) } }
-            clipPath(masks, ClipOp.Difference) { drawLayer(page) }
+            clipPath(masks, ClipOp.Difference) {
+                drawLayer(page)
+                drawRect(fade)
+            }
             clipPath(masks) { translate(top = top.toFloat()) { drawLayer(glass) } }
         }
     }

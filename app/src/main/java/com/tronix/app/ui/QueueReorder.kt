@@ -64,7 +64,7 @@ internal fun ReorderableQueue(
         }
     }
     LazyColumn(state = state, modifier = Modifier.floatingEdge(), contentPadding = PaddingValues(bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        verticalArrangement = Arrangement.spacedBy(5.dp)) {
         itemsIndexed(order, key = { _, original -> original }) { _, i ->
             val dragging = lifted == i
             val grip = Modifier.pointerInput(queue, i) {
@@ -98,8 +98,10 @@ internal fun ReorderableQueue(
                     val item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == i }
                     if (item != null) translationY = center - item.offset - item.size / 2f
                     if (motion) {
-                        scaleX = .98f
-                        scaleY = .98f
+                        scaleX = 1.018f
+                        scaleY = 1.018f
+                        shadowElevation = 8.dp.toPx()
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
                     }
                 }
                 motion -> Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)

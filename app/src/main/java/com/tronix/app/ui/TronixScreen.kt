@@ -111,7 +111,10 @@ fun TronixScreen(
     val reduced = prefs.reduceMotion
     val density = prefs.density
     val context = androidx.compose.ui.platform.LocalContext.current
-    var page by rememberSaveable { mutableStateOf("Home") }
+    // Only push on forward navigation. Returning to Import must not rewrite its parent.
+    var routes by rememberSaveable { mutableStateOf(arrayListOf("Home")) }
+    val page = routes.last().substringBefore(':')
+    var searchOrigin by rememberSaveable { mutableStateOf("Library") }
     DisposableEffect(prefs.keepScreenOn, page) {
         val window = (context as? android.app.Activity)?.window
         if (prefs.keepScreenOn && page == "Player") {
@@ -121,16 +124,12 @@ fun TronixScreen(
             window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
-    var previousEditor by rememberSaveable { mutableStateOf("Library") }
-    var previousImport by rememberSaveable { mutableStateOf("Home") }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var batchIds by remember { mutableStateOf(emptyList<String>()) }
     val snackbar = remember { SnackbarHostState() }
-    var underPlayer by rememberSaveable { mutableStateOf("Home") }
     var collapseToMini by remember { mutableStateOf(false) }
     var collection by rememberSaveable { mutableStateOf("") }
-    var editor by rememberSaveable { mutableStateOf("") }
     var selection by remember { mutableStateOf<Sound?>(null) }
     var dialog by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
@@ -200,30 +199,41 @@ fun TronixScreen(
             override fun handleOnBackPressed() = goBack()
         }
     }
-    fun show(destination: String, collapsing: Boolean = false) {
-        collapseToMini = collapsing
-        if (destination == "Editor") previousEditor = page
-        if (destination == "Import" && page != "Import") previousImport = page
+    fun show(destination: String) {
+        collapseToMini = false
         if (destination != "Library") { searching = false; query = "" }
-        page = destination
+        routes = when {
+            hasFloatingNavigation(destination) -> arrayListOf(destination)
+            routes.last() == destination -> routes
+            else -> ArrayList(routes).apply { add(destination) }
+        }
         backCallback.isEnabled = destination != "Home"
     }
-    fun openPlayer() {
-        if (page == "Player") return
-        underPlayer = page
-        show("Player")
+    fun openPlayer() = show("Player")
+    fun beginSearch() {
+        searchOrigin = routes.last()
+        searching = true
+        show("Library")
+    }
+    fun closeSearch() {
+        searching = false
+        query = ""
+        show(searchOrigin)
     }
     fun back() {
         when {
-            searching -> { searching = false; query = "" }
-            page == "Editor" -> show(previousEditor)
-            page == "Queue" -> {
-                if (underPlayer == "Queue") underPlayer = "Home"
-                show(if (current != null) "Player" else underPlayer)
+            searching -> closeSearch()
+            routes.size > 1 -> {
+                val leaving = routes.last()
+                collapseToMini = leaving == "Player"
+                routes = ArrayList(routes).apply {
+                    removeAt(lastIndex)
+                    // An editor preview temporarily replaces the queue until the editor exits.
+                    if (leaving == "Queue" && last() == "Player" && player?.mediaItemCount == 0 && size > 1) removeAt(lastIndex)
+                }
+                backCallback.isEnabled = routes.last() != "Home"
             }
-            page == "Player" -> show(underPlayer, collapsing = true)
-            page == "Import" -> show(previousImport)
-            page == "Playlists" && collection.isNotEmpty() -> collection = ""
+            routes.last() == "Playlists" && collection.isNotEmpty() -> collection = ""
             else -> show("Home")
         }
     }
@@ -367,8 +377,9 @@ fun TronixScreen(
         if (dynamic) artwork?.detail ?: Color(0xFFEE98C2) else prefs.accentTheme.color,
         if (motion) tween(570) else androidx.compose.animation.core.snap(), label = "Artwork detail",
     )
+    var glassPreview by remember(prefs.transparency, page) { mutableStateOf<Float?>(null) }
     CompositionLocalProvider(
-        LocalAppearance provides prefs,
+        LocalAppearance provides (glassPreview?.let { prefs.copy(transparency = it) } ?: prefs),
         LocalArtwork provides artwork,
         LocalDetailColor provides detail,
         LocalMotion provides motion,
@@ -399,7 +410,8 @@ fun TronixScreen(
             contentColor = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.fillMaxSize(),
         ) {
-            val basePage = if (page == "Player") underPlayer else page
+            val route = if (page == "Player") routes[routes.lastIndex - 1] else routes.last()
+            val basePage = route.substringBefore(':')
             val tabStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
             PlayerChrome(
                 page, basePage, collapseToMini, current, artwork, player, playing, revision,
@@ -414,18 +426,13 @@ fun TronixScreen(
                 searching = searching,
                 query = query,
                 onQuery = { query = it },
-                exitSearch = { searching = false; query = "" },
-                search = {
-                    searching = true
-                    show("Library")
-                    collection = ""
-                },
+                exitSearch = ::closeSearch,
+                search = ::beginSearch,
                 toggle = ::toggle,
                 like = { current?.let { scope.launch { dao.like(it.id) } } },
                 edit = {
                     current?.let {
-                        editor = it.id
-                        show("Editor")
+                        show("Editor:${it.id}")
                     }
                 },
                 share = {
@@ -491,21 +498,22 @@ fun TronixScreen(
                         Action(Icons.Rounded.AddCircleOutline, "Import sounds") { show("Import") }
                 }
                 AnimatedContent(
-                    targetState = basePage,
+                    targetState = route,
                     modifier = Modifier.weight(1f),
                     transitionSpec = {
                         if (motion) {
-                            val fromPlayer = targetState == "Editor" || targetState == "Queue"
-                            (fadeIn(tween(200, delayMillis = if (fromPlayer) 0 else 40)) +
+                            val fromPlayer = targetState.startsWith("Editor:") || targetState == "Queue"
+                            (fadeIn(tween(200, delayMillis = if (fromPlayer) 0 else 12)) +
                                 androidx.compose.animation.slideInVertically(tween(250)) { it / 36 })
                                 .togetherWith(if (fromPlayer) ExitTransition.None
-                                    else fadeOut(tween(90, easing = FastOutSlowInEasing)))
+                                    else fadeOut(tween(160, easing = FastOutSlowInEasing)))
                         } else {
                             EnterTransition.None togetherWith ExitTransition.None
                         }
                     },
                     label = "Page transition",
-                ) { activePage ->
+                ) { activeRoute ->
+                    val activePage = activeRoute.substringBefore(':')
                     val screen: @Composable () -> Unit = {
                     Box(
                         Modifier.fillMaxSize().then(
@@ -533,7 +541,7 @@ fun TronixScreen(
                                 },
                             )
                         "Editor" ->
-                            sounds.find { it.id == editor }?.let { EditorPage(app, it, player, page == "Editor") }
+                            sounds.find { it.id == activeRoute.substringAfter(':') }?.let { EditorPage(app, it, player, page == "Editor") }
                         "Queue" ->
                             Column(Modifier.padding(horizontal = 20.dp)) {
                                 Row(
@@ -600,7 +608,7 @@ fun TronixScreen(
                                             highlighted = isActive,
                                         ) {
                                             Row(
-                                                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+                                                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 if (!isActive) {
@@ -613,7 +621,7 @@ fun TronixScreen(
                                                 }
                                                 Cover(
                                                     matching,
-                                                    Modifier.size(if (isActive) 50.dp else 44.dp),
+                                                    Modifier.size(if (isActive) 48.dp else 42.dp),
                                                     radius = prefs.coverStyle.rowRadius,
                                                 )
                                                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
@@ -634,12 +642,14 @@ fun TronixScreen(
                                                     )
                                                 }
                                                 if (isActive) {
+                                                    if (playing) PlayingBars(accent)
+                                                    Spacer(Modifier.width(8.dp))
                                                     Surface(
                                                         onClick = ::toggle,
                                                         shape = androidx.compose.foundation.shape.CircleShape,
                                                         color = accent,
                                                         contentColor = prefs.accentTheme.onColor,
-                                                        modifier = Modifier.size(38.dp),
+                                                        modifier = Modifier.size(44.dp),
                                                     ) {
                                                         Box(contentAlignment = Alignment.Center) {
                                                             Icon(
@@ -667,6 +677,7 @@ fun TronixScreen(
                             }
                         "Settings" ->
                             SettingsPage(
+                                previewGlass = { glassPreview = it },
                                 app = app,
                                 prefs = prefs,
                                 accent = accent,
@@ -708,7 +719,7 @@ fun TronixScreen(
                                 item {
                                     if (collection.isEmpty()) Title("Playlists")
                                     else PlaylistHeader(pl?.name ?: if (collection == "liked") "Liked Sounds" else collection,
-                                        mosaics[collection] ?: group.mapNotNull { it.art }.distinct().take(4), group.size)
+                                        mosaics[collection] ?: group.mapNotNull { it.art }.distinct().take(4), group.size, pl == null)
                                 }
                                 if (collection.isEmpty()) {
                                     item {
@@ -729,7 +740,7 @@ fun TronixScreen(
                                     items(smart.keys.toList()) { name ->
                                         val tracks = smart.getValue(name)
                                         CollectionRow(name, tracks.size, false,
-                                            tracks.mapNotNull { it.art }.distinct().take(4)) { collection = name }
+                                            smart = true) { collection = name }
                                     }
                                     if (playlists.isNotEmpty()) item {
                                         Spacer(Modifier.height(12.dp))
@@ -819,7 +830,7 @@ fun TronixScreen(
                                 { s, l -> play(s, l) },
                                 { batch -> player?.addMediaItems(batch.map { it.item(app) }) },
                                 { batchIds = it; selection = null; dialog = "Add to playlist" },
-                                searching, query, { searching = true },
+                                searching, query, ::beginSearch,
                                 {
                                     selection = it
                                     dialog = "Actions"
@@ -849,7 +860,7 @@ fun TronixScreen(
                     }
                     }
                     }
-                    if (hasFloatingNavigation(activePage)) tabStates.SaveableStateProvider(activePage, screen)
+                    if (hasFloatingNavigation(activePage) || activePage == "Editor" || activePage == "Import") tabStates.SaveableStateProvider(activeRoute, screen)
                     else screen()
                 }
             }
@@ -876,8 +887,7 @@ fun TronixScreen(
                         "Like",
                         "Unlike" -> scope.launch { dao.like(s.id) }
                         "Sound editor" -> {
-                            editor = s.id
-                            show("Editor")
+                            show("Editor:${s.id}")
                         }
                         "Choose artwork" ->
                             artPicker.launch(arrayOf("image/*"))

@@ -358,7 +358,7 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
     val keyboard = WindowInsets.ime.getBottom(density) > 0
     val height = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height
     val trimHeight = if (density.fontScale >= 1.2f || height < with(density) { 730.dp.roundToPx() }) 86.dp else 112.dp
-    val waveformHeight by animateDpAsState(if (tab == 0) trimHeight else 58.dp,
+    val waveformHeight by animateDpAsState(if (tab == 0) trimHeight else 46.dp,
         if (motion) tween(210) else snap(), label = "Editor waveform")
     Column(Modifier.fillMaxSize()) {
         if (!keyboard) {
@@ -373,7 +373,7 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                         border = BorderStroke(Dp.Hairline, Color.White.copy(alpha = .12f)),
                     ) {
                         Text(
-                            "${time(sound.duration)} · ${format.uppercase()}",
+                            "${time(sound.duration)} · ${sound.codecLabel()}",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Muted,
@@ -395,8 +395,8 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SegmentBar(listOf("Trim", "Effects", "Export"), tab) { tab = it }
             // Waveform card
-            var zoom by remember { mutableFloatStateOf(1f) }
-            var pan by remember { mutableFloatStateOf(0f) }
+            var zoom by rememberSaveable { mutableFloatStateOf(1f) }
+            var pan by rememberSaveable { mutableFloatStateOf(0f) }
             val trimStart by rememberUpdatedState(start)
             val trimEnd by rememberUpdatedState(end)
             val span = sound.duration / zoom
@@ -404,7 +404,8 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
             fun at(x: Float, width: Int) =
                 (left + span * x / width).toLong().coerceIn(0, sound.duration)
 
-            if (!keyboard && height >= with(density) { 540.dp.roundToPx() }) {
+            if (!keyboard && height >= with(density) { 540.dp.roundToPx() } &&
+                (tab == 0 || (tab == 1 && height >= with(density) { 720.dp.roundToPx() }))) {
                 Surface(
                     color = Panel,
                     shape = RoundedCornerShape(20.dp),
@@ -561,7 +562,7 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                 Column(Modifier.weight(1f).reveal(lift = 6).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (tab == 0) {
-                        if (sound.duration > 1) {
+                        if (sound.duration > 1 && (peaks == null || height < with(density) { 540.dp.roundToPx() })) {
                             RangeSlider(
                                 value =
                                     start.coerceIn(0, sound.duration).toFloat()..end.coerceIn(
@@ -610,7 +611,7 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                                 enabled = valid && player != null,
                                 onClick = { if (loop) stopPreview() else preview(true) },
                                 shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             ) {
                                 Icon(
                                     if (loop) Icons.Rounded.Stop else Icons.Rounded.Repeat,
@@ -626,7 +627,7 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                                 OutlinedButton(
                                     onClick = { loopMenu = true },
                                     shape = CircleShape,
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                 ) {
                                     Text("Repeat: $loopText")
                                 }
@@ -660,7 +661,7 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                                     pan = 0f
                                 },
                                 shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             ) {
                                 Text("Reset range")
                             }

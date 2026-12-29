@@ -57,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
@@ -85,7 +86,7 @@ private val RingSize = 56.dp
 private val RingInset = (RingSize - MiniCover) / 2
 private val RingMargin = 11.dp
 internal fun miniPlayerHeight(prefs: TronixPrefs, fontScale: Float) =
-    maxOf(prefs.density.miniHeight.dp + if (prefs.glassStyle == GlassStyle.Liquid) 12.dp else 0.dp,
+    maxOf(prefs.density.miniHeight.dp + 12.dp,
         (38f * fontScale + 16f).dp)
 
 private val PlayerHeader = 56.dp
@@ -147,22 +148,23 @@ internal fun PlayerChrome(
     val expansion = remember { Animatable(target) }
     val scroll = rememberScrollState()
     val nav = hasFloatingNavigation(basePage)
-    val typing = searching && WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val mini = sound != null && basePage != "Editor" && basePage != "Queue" && !typing
     val latestClose by rememberUpdatedState(close)
     val bottomGap = spacing.gap.dp
     val fontScale = LocalDensity.current.fontScale
     val miniHeight = miniPlayerHeight(prefs, fontScale)
-    val liquid = prefs.glassStyle == GlassStyle.Liquid
+    val frosted = prefs.glassStyle == GlassStyle.Frosted
     val navHeight = spacing.navHeight.dp
     val canHide = nav && mini && !searching && !expanded
     var hidden by remember(basePage, canHide) { mutableStateOf(false) }
     val threshold = with(LocalDensity.current) { 10.dp.toPx() }
     val scrollBars = remember(basePage, canHide, threshold) { DockScroll(threshold) { hidden = it } }
+    val restoreDock: () -> Unit = remember(scrollBars) { { hidden = false } }
     val hide by animateFloatAsState(if (canHide && hidden) 1f else 0f,
-        if (motion) tween(300, easing = FastOutSlowInEasing) else snap(), label = "Dock scroll")
+        if (motion) tween(if (frosted) 365 else 310, easing = FastOutSlowInEasing) else snap(), label = "Dock scroll")
     val navShift = (navHeight + bottomGap) * hide
-    val overlay = nav && liquid && !searching && android.os.Build.VERSION.SDK_INT >= 31
+    val overlay = nav && !searching && android.os.Build.VERSION.SDK_INT >= 31
     val miniAppear by animateFloatAsState(
         targetValue = if (mini || expanded) 1f else 0f,
         animationSpec = if (motion) spring(dampingRatio = .86f, stiffness = 400f) else snap(),
@@ -171,12 +173,11 @@ internal fun PlayerChrome(
 
     // Smooth live elapsed position & progress for the floating mini-player.
     var miniProgress by remember(sound?.id, player) { mutableFloatStateOf(0f) }
-    var miniPosition by remember(sound?.id, player) { mutableLongStateOf(0L) }
     LaunchedEffect(sound?.id, player, playing, revision, expanded, mini) {
         if (sound != null && player != null && !expanded && mini) {
             val dur = sound.duration.coerceAtLeast(1L).toFloat()
             do {
-                miniPosition = player.currentPosition.coerceAtLeast(0L)
+                val miniPosition = player.currentPosition.coerceAtLeast(0L)
                 miniProgress = (miniPosition / dur).coerceIn(0f, 1f)
                 if (playing) delay(200)
             } while (playing)
@@ -220,7 +221,7 @@ internal fun PlayerChrome(
                     dragging = false
                     if (morph) expansion.animateTo(
                         target,
-                        spring(dampingRatio = .92f, stiffness = 330f, visibilityThreshold = .002f),
+                        spring(dampingRatio = if (frosted) 1f else .84f, stiffness = if (frosted) 315f else 380f, visibilityThreshold = .002f),
                     )
                     else expansion.snapTo(target)
                 }
@@ -242,10 +243,10 @@ internal fun PlayerChrome(
             val paneTop = lerp(miniTop, 0.dp, progress)
             val paneBottom = lerp(miniBottom, height, progress)
             val inset = lerp(DockMargin, 0.dp, progress)
-            val radius = lerp(if (liquid) miniHeight / 2 else 26.dp, 0.dp, progress)
+            val radius = lerp(miniHeight / 2, 0.dp, progress)
             val controls = ((progress - .27f) / .68f).coerceIn(0f, 1f)
             val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-            val artMargin = DockMargin + if (liquid) RingMargin + RingInset else 10.dp
+            val artMargin = DockMargin + RingMargin + RingInset
             val miniCoverX = if (rtl) width - artMargin - MiniCover else artMargin
             val scrollOffset = with(density) { scroll.value.toDp() }
             val columnStart = if (rtl && wide) width - artColumn else 0.dp
@@ -274,7 +275,8 @@ internal fun PlayerChrome(
                     .then(if (expanded) Modifier.clearAndSetSemantics {} else Modifier),
             ) {
                 // Lists scroll beneath the glass, but the final row can always clear both pills.
-                CompositionLocalProvider(LocalDockInset provides if (overlay) reserved else 0.dp) { content() }
+                CompositionLocalProvider(LocalRevealDock provides restoreDock,
+                    LocalDockInset provides if (overlay) reserved else 0.dp) { content() }
                 if (!overlay) Spacer(Modifier.height(reserved.coerceAtLeast(0.dp)))
             }
 
@@ -374,7 +376,7 @@ internal fun PlayerChrome(
                     PlayerPage(
                         sound, player, playing, revision, loopTotal, loopRemaining,
                         scroll, cover, wide, compact, artColumn, artTop - PlayerHeader, controls,
-                        motion, controlsEnabled, prefs, swipeOffset, direction,
+                        motion, controlsEnabled, prefs, swipeOffset, direction, { direction = it },
                         toggle, like, edit, share, onSetLoop,
                     )
                 }
@@ -469,7 +471,7 @@ internal fun PlayerChrome(
                     if (mini) {
                         Box(
                             Modifier.offset(y = miniTop).padding(horizontal = DockMargin)
-                                .fillMaxWidth().height(miniHeight).clip(if (liquid) CircleShape else RoundedCornerShape(26.dp))
+                                .fillMaxWidth().height(miniHeight).clip(CircleShape)
                                 .graphicsLayer {
                                     alpha = (1f - progress * 2.35f).coerceAtLeast(0f) * miniAppear
                                     translationY = (paneTop - miniTop).toPx() * .70f
@@ -478,10 +480,6 @@ internal fun PlayerChrome(
                                     }
                                 },
                         ) {
-                            if (!liquid) key(sound.id) {
-                                ProgressLight(miniProgress.coerceIn(0f, 1f), accent,
-                                    Modifier.align(Alignment.BottomStart).padding(horizontal = 18.dp).fillMaxWidth(), motion)
-                            }
                             Row(
                                 Modifier.fillMaxSize().pointerInput(enableFloating, player, miniDrag) {
                                     if (enableFloating) {
@@ -509,7 +507,7 @@ internal fun PlayerChrome(
                                 },
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                MiniContent(sound, playing, miniPosition, miniProgress, accent, motion, swipeOffset, direction,
+                                MiniContent(sound, playing, miniProgress, accent, motion, swipeOffset, direction,
                                     showArtwork = false, onOpen = if (enableFloating) open else null,
                                     toggle = if (enableFloating) toggle else null,
                                     previous = { direction = -1; player?.seekToPrevious() },
@@ -522,13 +520,14 @@ internal fun PlayerChrome(
 
             if (sound != null && (mini || showPlayer)) {
                 val clipTop = minOf(PlayerHeader * progress, miniTop)
-                val cornerRadius = lerp(if (liquid) MiniCover / 2 else prefs.coverStyle.miniRadius.dp,
+                val cornerRadius = lerp(MiniCover / 2,
                     prefs.coverStyle.playerRadius.dp, progress)
                 Box(Modifier.fillMaxSize().zIndex(2f).padding(top = clipTop).clipToBounds()) {
                     ArtworkImage(
                         artwork?.image,
                         cornerRadius,
-                        Modifier.absoluteOffset(x = animatedX, y = animatedY - clipTop).size(animatedSize)
+                        direction = direction,
+                        modifier = Modifier.absoluteOffset(x = animatedX, y = animatedY - clipTop).size(animatedSize)
                             .graphicsLayer {
                                 if (!expanded && progress == 0f) {
                                     alpha = miniAppear
@@ -554,40 +553,33 @@ internal fun PlayerChrome(
 
 @Composable
 internal fun RowScope.MiniContent(
-    sound: Sound?, playing: Boolean, position: Long, progress: Float, accent: Color, motion: Boolean,
+    sound: Sound?, playing: Boolean, progress: Float, accent: Color, motion: Boolean,
     swipe: State<Float>, direction: Int, showArtwork: Boolean,
     onOpen: (() -> Unit)? = null, toggle: (() -> Unit)? = null,
     previous: () -> Unit = {}, next: () -> Unit = {},
 ) {
-    val liquid = LocalAppearance.current.glassStyle == GlassStyle.Liquid
     val details = Modifier.weight(1f).fillMaxHeight().then(
         if (onOpen != null) Modifier.semantics { contentDescription = "Open Now Playing" }
             .clickable(role = Role.Button, onClick = onOpen) else Modifier
-    ).padding(start = if (liquid) RingMargin else 10.dp, end = 5.dp)
+    ).padding(start = RingMargin, end = 2.dp)
     Row(details, verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(if (liquid) RingSize else MiniCover), contentAlignment = Alignment.Center) {
-            if (liquid) key(sound?.id) { PlaybackRing(progress, accent, motion) }
+        Box(Modifier.size(RingSize), contentAlignment = Alignment.Center) {
+            key(sound?.id) { PlaybackRing(progress, accent, motion) }
             if (showArtwork) ArtworkImage(LocalArtwork.current?.image,
-                if (liquid) MiniCover / 2 else LocalAppearance.current.coverStyle.miniRadius.dp, Modifier.size(MiniCover))
+                MiniCover / 2, Modifier.size(MiniCover))
         }
-        BoxWithConstraints(Modifier.weight(1f).padding(start = if (liquid) 15.dp else 11.dp).clipToBounds()) {
-            val hasRoom = !liquid && maxWidth >= (135 * LocalDensity.current.fontScale).dp
+        BoxWithConstraints(Modifier.weight(1f).padding(start = 9.dp).clipToBounds()) {
+            val textWidth = maxWidth
+            val narrow = textWidth < (86 * LocalDensity.current.fontScale).dp
             val lines: @Composable (Pair<String, String>) -> Unit = { (title, artist) ->
                 Column(Modifier.fillMaxWidth()) {
-                    Text(title, fontWeight = FontWeight.Bold,
-                        fontFamily = if (liquid) TronixHeadlineFont else null, fontSize = if (liquid) 16.sp else 15.sp,
-                        lineHeight = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (liquid) Spacer(Modifier.height(4.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (playing && hasRoom) {
-                            PlayingBars(accent, motion)
-                            Spacer(Modifier.width(5.dp))
-                        }
-                        Text(artist, Modifier.weight(1f, fill = false), color = Color.White.copy(.78f),
-                            fontSize = if (liquid) 14.sp else 12.sp, lineHeight = 17.sp,
+                    Text(title, fontWeight = FontWeight.Bold, fontFamily = TronixHeadlineFont,
+                        fontSize = if (textWidth < 120.dp) 14.sp else 16.sp, lineHeight = 19.sp,
+                        maxLines = if (narrow) 2 else 1, overflow = TextOverflow.Ellipsis)
+                    if (!narrow) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(artist, color = Color.White.copy(.82f), fontSize = 13.sp, lineHeight = 16.sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (hasRoom) Text("  ·  " + time(position), color = Color.White.copy(.68f),
-                            fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1)
                     }
                 }
             }
@@ -595,10 +587,9 @@ internal fun RowScope.MiniContent(
             else lines("Sonicove" to "Offline sound library")
         }
     }
-    if (liquid) MiniSkip(Icons.Rounded.FastRewind, "Previous", motion, if (toggle == null) null else previous)
-    val playFace = if (liquid) Modifier.background(Brush.linearGradient(
+    MiniSkip(Icons.Rounded.SkipPrevious, "Previous", motion, if (toggle == null) null else previous)
+    val playFace = Modifier.background(Brush.linearGradient(
         listOf(Color.White.copy(.15f), Color.White.copy(.055f), Color.White.copy(.10f))), CircleShape)
-        else Modifier
     if (toggle != null) {
         Box(playFace) { PlayPauseButton(playing, motion, toggle) }
     } else {
@@ -606,14 +597,14 @@ internal fun RowScope.MiniContent(
             AnimatedPlayPauseIcon(playing, motion, 24.dp)
         }
     }
-    MiniSkip(if (liquid) Icons.Rounded.FastForward else Icons.Rounded.SkipNext,
+    MiniSkip(Icons.Rounded.SkipNext,
         "Next", motion, if (toggle == null) null else next)
-    Spacer(Modifier.width(if (liquid) 9.dp else 6.dp))
+    Spacer(Modifier.width(5.dp))
 }
 
 @Composable
 private fun MiniSkip(icon: ImageVector, label: String, motion: Boolean, action: (() -> Unit)?) {
-    val size = if (LocalAppearance.current.glassStyle == GlassStyle.Liquid) 25.dp else 22.dp
+    val size = 24.dp
     if (action == null) {
         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(size)) }
     } else {
@@ -644,6 +635,15 @@ private fun Modifier.blockTouches() = pointerInput(Unit) {
     }
 }
 
+// A small, static tile avoids frame-to-frame sparkle or per-frame noise generation.
+private val frostGrain by lazy {
+    val random = kotlin.random.Random(86)
+    val pixels = IntArray(64 * 64) { if (random.nextBoolean()) -1 else android.graphics.Color.BLACK }
+    val tile = android.graphics.Bitmap.createBitmap(pixels, 64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+    androidx.compose.ui.graphics.ShaderBrush(androidx.compose.ui.graphics.ImageShader(
+        tile.asImageBitmap(), androidx.compose.ui.graphics.TileMode.Repeated, androidx.compose.ui.graphics.TileMode.Repeated))
+}
+
 @Composable
 internal fun GlassSurface(
     modifier: Modifier,
@@ -670,7 +670,7 @@ internal fun GlassSurface(
     val glow = prefs.ambientGlow && !prefs.amoled
     val strength = intensity.tint * prefs.glowLevel
     val liquid = 1f - frost
-    val rim = (1f - expansion) * (.42f + .58f * liquid)
+    val rim = (1f - expansion) * (.61f + .39f * liquid)
     val border = Brush.linearGradient(listOf(
         Color.White.copy(.40f * rim), tint.copy(.15f * rim), Color.White.copy(.09f * rim),
         tint.copy(.12f * rim), Color.White.copy(.28f * rim)))
@@ -679,13 +679,13 @@ internal fun GlassSurface(
         searchSurface -> lerp(Color(0xFF101012), tint, .32f)
         else -> Color(0xFF08080B)
     }
-    val base = lerp(smoked, PanelGlass, frost * .78f)
+    val base = lerp(smoked, lerp(Color(0xFF161720), companion, .12f), frost)
     // Keep a neutral tint behind the glyphs while the content passes beneath them.
-    val transmission = clear * (.94f - .29f * frost)
+    val transmission = clear * (.97f - .10f * frost)
     val openness = when {
         playerSurface -> .90f
-        searchSurface -> .52f
-        else -> .63f
+        searchSurface -> .72f
+        else -> .77f
     }
     Box(modifier.clip(shape).background(base.copy(alpha = 1f - transmission * openness))
         .border(1.dp, border, shape)) {
@@ -693,14 +693,17 @@ internal fun GlassSurface(
             Crossfade(art, Modifier.matchParentSize(),
                 animationSpec = if (motion) tween(520) else snap(), label = "Glass backdrop") { backdrop ->
                 if (backdrop != null) Image(backdrop, null, Modifier.fillMaxSize().graphicsLayer {
-                    val coverAlpha = .87f - .44f * liquid * (1f - expansion)
+                    val coverAlpha = lerp(.27f + .10f * frost, .83f, expansion)
                     alpha = (transmission * intensity.backdrop * coverAlpha).coerceAtMost(.82f)
                 }, contentScale = ContentScale.Crop)
             }
         }
         Box(Modifier.matchParentSize().drawWithCache {
-            val haze = Brush.verticalGradient(listOf(Color.White.copy(.20f * frost),
-                Color.White.copy(.105f * frost), companion.copy(.09f * frost)))
+            val haze = Brush.verticalGradient(listOf(Color.White.copy(.11f * frost),
+                Color.White.copy(.056f * frost), companion.copy(.07f * frost)))
+            val sheen = Brush.linearGradient(listOf(
+                Color.White.copy(.135f), Color.Transparent, Color.White.copy(.035f), Color.Transparent),
+                end = Offset(size.width * .84f, size.height * .55f))
             val r = size.width.coerceAtLeast(1f) * (.55f + frost * .28f)
             fun light(color: Color, x: Float, y: Float) = Brush.radialGradient(
                 listOf(color, color.copy(0f)), Offset(size.width * x, size.height * y), r)
@@ -717,6 +720,10 @@ internal fun GlassSurface(
                     drawRect(right, alpha = power * .72f)
                 }
                 drawRect(haze)
+                if (rim > 0f) {
+                    drawRect(sheen, alpha = liquid * rim)
+                    if (frost > 0f) drawRect(frostGrain, alpha = .021f * frost * rim)
+                }
             }
         })
         if (playerSurface && glow && motion && prefs.drift) {
@@ -725,7 +732,7 @@ internal fun GlassSurface(
                     true, prefs.glowPeriod, playing)
             }
         }
-        val shade = if (playerSurface) .12f + .33f * transmission else .17f * frost
+        val shade = if (playerSurface) .14f + .19f * transmission + .08f * frost else .11f * frost
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
             background.copy(shade * .78f), background.copy(shade + .20f * expansion)))))
         content()
@@ -789,27 +796,50 @@ private fun FloatingNavigation(
                 background,
             ) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val compact = maxWidth < 243.dp || LocalDensity.current.fontScale > 1.12f
-                    val extra = if (compact) .60f else 1.42f
-                    val labelWidth = ((maxWidth - 12.dp) * ((1f + extra) / (tabs.size + extra)) - 40.dp)
-                        .coerceAtLeast(42.dp)
+                    val fontScale = LocalDensity.current.fontScale
+                    val compact = maxWidth < 240.dp || fontScale > 1.08f
+                    val extra = if (compact) .92f else 1.66f
+                    val slot = (maxWidth - 12.dp) / (tabs.size + extra)
+                    val lensWidth = slot * (1f + extra)
                     val selection = updateTransition(page, label = "Navigation")
+                    val frost = LocalAppearance.current.glassStyle == GlassStyle.Frosted
+                    val position by selection.animateFloat(transitionSpec = {
+                        when {
+                            !motion -> snap()
+                            frost -> tween(365, easing = FastOutSlowInEasing)
+                            else -> spring(dampingRatio = .79f, stiffness = 405f, visibilityThreshold = .002f)
+                        }
+                    }, label = "Lens position") { destination ->
+                        tabs.indexOfFirst { it.first == destination }.coerceAtLeast(0).toFloat()
+                    }
+                    // A single lens stretches along the path, even when a tap redirects it.
+                    val progress = selection.animateFloat(transitionSpec = {
+                        if (motion) tween(385, easing = FastOutSlowInEasing) else snap()
+                    }, label = "Lens destination") { destination ->
+                        tabs.indexOfFirst { it.first == destination }.coerceAtLeast(0).toFloat()
+                    }
+                    Box(Modifier.align(Alignment.CenterStart)
+                        .offset { IntOffset((6.dp + slot * position).roundToPx(), 0) }
+                        .width(lensWidth).height(navHeight - 12.dp)
+                        .graphicsLayer {
+                            val stretch = abs(position - progress.value).coerceAtMost(1f)
+                            scaleX = 1f + stretch * if (frost) .06f else .16f
+                            scaleY = 1f - stretch * .045f
+                        }
+                        .background(Brush.verticalGradient(listOf(accent.copy(.36f), accent.copy(.20f))), CircleShape)
+                        .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(.38f),
+                            accent.copy(.12f), Color.White.copy(.22f))), CircleShape))
                     Row(Modifier.fillMaxSize().padding(horizontal = 6.dp).selectableGroup(),
                         verticalAlignment = Alignment.CenterVertically) {
                         tabs.forEach { (label, icon) ->
                             val active = page == label
-                            // One fraction drives the hit area, lens, glyph and text. The lens stays
-                            // inside its own tab even when the user reverses a transition mid-flight.
                             val amount by selection.animateFloat(
-                                transitionSpec = { if (motion) tween(500, easing = CubicBezierEasing(.25f, .12f, .23f, 1f)) else snap() },
+                                transitionSpec = { if (motion) tween(385, easing = FastOutSlowInEasing) else snap() },
                                 label = label,
                             ) { if (it == label) 1f else 0f }
                             val fraction = amount.coerceIn(0f, 1f)
                             val selectedInk = lerp(Color.White, accent, .24f)
                             val ink = lerp(Color.White.copy(.80f), selectedInk, fraction)
-                            val highlight by selection.animateFloat(
-                                transitionSpec = { if (motion) tween(115) else snap() }, label = "Tab highlight",
-                            ) { if (it == label) 1f else 0f }
                             val source = remember { MutableInteractionSource() }
                             val pressed by source.collectIsPressedAsState()
                             val press = animateFloatAsState(if (pressed && motion) .93f else 1f,
@@ -820,35 +850,32 @@ private fun FloatingNavigation(
                                     selected = active, role = Role.Tab, interactionSource = source, indication = null,
                                     onClick = { if (!active) tick(); navigate(label) }) else Modifier)
                                 .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-                                if (highlight > 0f) Box(Modifier.matchParentSize().graphicsLayer {
-                                    alpha = highlight
-                                }.background(accent.copy(.29f), CircleShape)
-                                    .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(.33f),
-                                        accent.copy(.13f), Color.White.copy(.26f))), CircleShape))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(icon, null, Modifier.size(23.dp).graphicsLayer {
-                                        translationY = if (compact) -8.dp.toPx() * fraction else 0f
+                                        translationY = if (compact && fontScale <= 1.45f) -8.dp.toPx() * fraction else 0f
                                         scaleX = 1f + .06f * fraction
                                         scaleY = scaleX
                                     }, tint = ink)
-                                    // Reveal the full-size label from its leading edge. Measuring
-                                    // against its resting width avoids ellipses appearing mid-slide.
+                                    // Fade only once the complete word fits. Never reveal half a glyph.
                                     if (!compact && fraction > 0f) Text(label,
-                                        Modifier.clipToBounds().layout { measurable, _ ->
-                                            val full = measurable.measure(Constraints(maxWidth = labelWidth.roundToPx()))
+                                        Modifier.layout { measurable, _ ->
+                                            val full = measurable.measure(Constraints(maxWidth = (lensWidth - 26.dp).roundToPx()))
                                             layout((full.width * fraction).roundToInt(), full.height) {
                                                 full.placeRelative(0, 0)
                                             }
-                                        }.graphicsLayer { alpha = fraction }.clearAndSetSemantics {}
-                                            .padding(start = 8.dp),
-                                        fontFamily = TronixHeadlineFont, color = ink, fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }.graphicsLayer { alpha = ((fraction - .80f) * 5f).coerceIn(0f, 1f) }
+                                            .clearAndSetSemantics {}.padding(start = 6.dp),
+                                        fontFamily = TronixHeadlineFont, color = ink,
+                                        fontSize = if (lensWidth < 122.dp) 12.sp else 13.sp,
+                                        fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
-                                if (compact && fraction > 0f) Text(label,
-                                    Modifier.graphicsLayer { alpha = fraction; translationY = 12.dp.toPx() }
-                                        .clearAndSetSemantics {},
-                                    color = ink, fontSize = 10.sp, lineHeight = 13.sp,
-                                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (compact && fraction > .82f && fontScale <= 1.45f) Text(label,
+                                    Modifier.graphicsLayer {
+                                        alpha = ((fraction - .82f) / .18f).coerceIn(0f, 1f)
+                                        translationY = 12.dp.toPx()
+                                    }.clearAndSetSemantics {},
+                                    color = ink, fontSize = (11f / fontScale).sp, lineHeight = (13f / fontScale).sp,
+                                    fontWeight = FontWeight.SemiBold, maxLines = 1)
                             }
                         }
                     }

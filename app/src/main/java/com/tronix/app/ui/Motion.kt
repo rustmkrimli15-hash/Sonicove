@@ -69,9 +69,16 @@ internal fun AmbientLight(
     companion: Color = LocalCompanionColor.current,
 ) {
     val detail = LocalDetailColor.current
-    val orbit = if (animate) rememberInfiniteTransition(label = "Ambient light").animateFloat(
-        0f, (PI * 6).toFloat(), infiniteRepeatable(tween(period * 3, easing = LinearEasing)), label = "Orbit"
-    ) else null
+    val orbit = remember { mutableFloatStateOf(0f) }
+    if (animate) LaunchedEffect(playing, period) {
+        var last = withFrameNanos { it }
+        val rate = (PI * 2 / period * if (playing) 1.0 else .36).toFloat()
+        while (true) {
+            val now = withFrameNanos { it }
+            orbit.floatValue = (orbit.floatValue + (now - last).coerceAtMost(64_000_000L) / 1_000_000f * rate) % (6 * PI).toFloat()
+            last = now
+        }
+    }
     val energy = animateFloatAsState(if (playing) 1f else 0f,
         if (animate) tween(700) else snap(), label = "Playback glow")
     Box(Modifier.fillMaxSize().drawWithCache {
@@ -83,7 +90,7 @@ internal fun AmbientLight(
         val secondary = wash(companion)
         val mixed = wash(detail)
         onDrawBehind {
-            val t = orbit?.value ?: 0f
+            val t = orbit.floatValue
             val pulse = if (animate) energy.value * (.08f + .055f * sin(t * 2f) + .025f * cos(t * 3f)) else 0f
             val light = (strength * (1f + pulse)).coerceIn(0f, 1.55f)
             fun pool(brush: Brush, x: Float, y: Float, alpha: Float) {
@@ -119,25 +126,8 @@ internal fun PlayingBars(color: Color, motion: Boolean = LocalMotion.current) {
 }
 
 @Composable
-internal fun ProgressLight(progress: Float, accent: Color, modifier: Modifier, motion: Boolean) {
-    val shown = animateFloatAsState(progress, if (motion) tween(200, easing = LinearEasing) else snap(),
-        label = "Mini progress")
-    Canvas(modifier.height(10.dp)) {
-        val x = shown.value * size.width
-        val y = size.height - 4.dp.toPx()
-        drawLine(Color.White.copy(.12f), Offset(0f, y), Offset(size.width, y), 2.dp.toPx())
-        if (x > 0f) {
-            drawLine(accent.copy(.17f), Offset(0f, y), Offset(x, y), 6.dp.toPx(), StrokeCap.Round)
-            drawLine(accent, Offset(0f, y), Offset(x, y), 2.dp.toPx(), StrokeCap.Round)
-            drawCircle(accent.copy(.25f), 6.dp.toPx(), Offset(x, y))
-            drawCircle(Color.White, 2.dp.toPx(), Offset(x, y))
-        }
-    }
-}
-
-@Composable
 internal fun PlaybackWave(
-    samples: FloatArray, position: Float, accent: Color, moving: Boolean, glowing: Boolean,
+    samples: FloatArray, position: Float, accent: Color, moving: Boolean, glowing: Boolean, scrubbing: Boolean,
 ) {
     val companion = LocalCompanionColor.current
     val smooth = animateFloatAsState(position, if (moving) tween(150, easing = LinearEasing) else snap(),
@@ -161,13 +151,17 @@ internal fun PlaybackWave(
             val end = ((i + 1) * samples.size / count).coerceAtLeast(from + 1)
             var peak = 0f
             for (j in from until end) peak = max(peak, samples[j])
-            val h = center.y * peak.coerceIn(.07f, 1f) *
-                (.77f + .18f * proximity) * entrance.value
-            val tint = if (x <= head) lerp(companion, accent, i.toFloat() / count) else Color.White.copy(.27f)
+            val h = center.y * kotlin.math.sqrt(peak.coerceIn(.08f, 1f)) *
+                (.85f + .14f * proximity) * entrance.value
+            val tint = if (x <= head) lerp(companion, accent, i.toFloat() / count) else Color.White.copy(.40f)
             drawLine(lerp(tint, Color.White, proximity * .45f),
                 Offset(x, center.y - h), Offset(x, center.y + h), 2.1.dp.toPx(), StrokeCap.Round)
         }
         drawLine(Color.White, Offset(head, 2.dp.toPx()), Offset(head, size.height - 2.dp.toPx()),
             3.dp.toPx(), StrokeCap.Round)
+        if (scrubbing) {
+            drawCircle(accent.copy(.26f), 12.dp.toPx(), Offset(head, center.y))
+            drawCircle(Color.White, 6.dp.toPx(), Offset(head, center.y))
+        }
     }
 }
