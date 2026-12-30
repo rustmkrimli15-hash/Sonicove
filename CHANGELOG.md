@@ -2,7 +2,8 @@
 
 ## Sonicove 0.9.9 preview
 
-- The navigation bar and mini-player stay in place while you scroll.
+- The navigation bar still hides while you scroll down, but now slides fully off the screen and fades out. Its last strip no longer pops in and out at the bottom, and the picture in its glass is no longer cut off on the way.
+- Effects in Now Playing keeps speed, pitch and the sleep timer. Crossfade and the equalizer are in Settings > Playback.
 - Pulling up the mini-player follows your finger all the way and shows Now Playing as it grows. Pull back down to cancel.
 - Swiping the mini-player to change tracks moves only the title. The cover stays in its progress ring.
 - Now Playing opens from the center instead of the left, and its first opening after a start is smoother.

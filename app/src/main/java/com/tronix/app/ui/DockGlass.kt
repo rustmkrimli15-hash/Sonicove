@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+internal val LocalRevealDock = compositionLocalOf<() -> Unit> { {} }
 internal val LocalDockInset = compositionLocalOf { 0.dp }
 internal val DockMargin = 12.dp
 internal val NavMargin = 20.dp
@@ -41,7 +42,7 @@ internal val SearchGap = 8.dp
 // once, reuse its display list and keep the controls themselves out of the blur.
 @Composable
 internal fun Modifier.dockBackdrop(
-    enabled: Boolean, miniTop: Dp, miniHeight: Dp, navTop: Dp, navHeight: Dp,
+    enabled: Boolean, miniTop: Dp, miniHeight: Dp, navTop: Dp, navHeight: Dp, hide: Float,
 ): Modifier {
     if (!enabled || android.os.Build.VERSION.SDK_INT < 31) return this
     val page = rememberGraphicsLayer()
@@ -62,6 +63,7 @@ internal fun Modifier.dockBackdrop(
     return clipToBounds().drawWithCache {
         val masks = Path()
         val interiors = Path()
+        val leaving = Path()
         val lens = !frosted && sigma > 0f
         fun capsule(left: Dp, top: Dp, width: Dp, height: Dp) {
             if (height <= 0.dp || width <= 0.dp || top.toPx() >= size.height) return
@@ -81,6 +83,13 @@ internal fun Modifier.dockBackdrop(
         val searchLeft = if (rtl) NavMargin else width - NavMargin - navHeight
         capsule(tabLeft, navTop, width - NavMargin * 2 - navHeight - SearchGap, navHeight)
         capsule(searchLeft, navTop, navHeight, navHeight)
+        // The page ends above the gesture area. While the bar crosses that line, dissolve
+        // the picture in its glass instead of cutting it off.
+        val melt = (hide * 5f).coerceAtMost(1f)
+        if (melt > 0f && navTop.toPx() < size.height)
+            leaving.addRect(androidx.compose.ui.geometry.Rect(0f, navTop.toPx(), size.width, size.height))
+        val dissolve = Brush.verticalGradient(listOf(ground.copy(0f), ground.copy(.97f)),
+            startY = size.height - 44.dp.toPx(), endY = size.height)
         // Dim the gaps between the floating controls without darkening the blurred image.
         val edge = (if (miniHeight > 0.dp) miniTop else navTop).toPx()
         val fade = Brush.verticalGradient(
@@ -118,7 +127,34 @@ internal fun Modifier.dockBackdrop(
                 if (lens) clipPath(interiors, ClipOp.Difference) {
                     scale(1.045f, pivot = Offset(center.x, (edge + size.height) / 2)) { backdrop() }
                 }
+                if (!leaving.isEmpty) clipPath(leaving) { drawRect(dissolve, alpha = melt) }
             }
         }
     }.graphicsLayer()
+}
+
+// Follow deliberate vertical scrolling without consuming it or reacting to flings,
+// horizontal carousels, programmatic scrolling or small changes of direction.
+internal class DockScroll(private val threshold: Float, private val hide: (Boolean) -> Unit) :
+    NestedScrollConnection {
+    private var distance = 0f
+
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (source == NestedScrollSource.UserInput && available.y > 0f) track(available.y)
+        return Offset.Zero
+    }
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (source == NestedScrollSource.UserInput && consumed.y < 0f) track(consumed.y)
+        return Offset.Zero
+    }
+
+    private fun track(dy: Float) {
+        if (dy * distance < 0f) distance = 0f
+        distance += dy
+        if (abs(distance) >= threshold) {
+            hide(distance < 0f)
+            distance = 0f
+        }
+    }
 }

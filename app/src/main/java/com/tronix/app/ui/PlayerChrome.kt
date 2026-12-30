@@ -181,6 +181,14 @@ internal fun PlayerChrome(
     val miniHeight = miniPlayerHeight(prefs, fontScale)
     val frosted = prefs.glassStyle == GlassStyle.Frosted
     val navHeight = spacing.navHeight.dp
+    val canHide = nav && mini && !searching && !expanded
+    var hidden by remember(basePage, canHide) { mutableStateOf(false) }
+    val threshold = with(LocalDensity.current) { 10.dp.toPx() }
+    val scrollBars = remember(basePage, canHide, threshold) { DockScroll(threshold) { hidden = it } }
+    val restoreDock: () -> Unit = remember(scrollBars) { { hidden = false } }
+    val hide by animateFloatAsState(if (canHide && hidden) 1f else 0f,
+        if (motion) tween(if (frosted) 365 else 310, easing = FastOutSlowInEasing) else snap(), label = "Dock scroll")
+    val navShift = (navHeight + bottomGap) * hide
     val overlay = nav && !searching && android.os.Build.VERSION.SDK_INT >= 31
     val miniAppear by animateFloatAsState(
         targetValue = if (mini || expanded) 1f else 0f,
@@ -225,7 +233,7 @@ internal fun PlayerChrome(
                 else minOf(width - 56.dp, height - controlsHeight, 392.dp).coerceAtLeast(76.dp)
             val artTop = if (wide) PlayerHeader + ((height - PlayerHeader - 76.dp - cover) / 2).coerceAtLeast(10.dp)
                 else ArtworkTop
-            val miniBottom = (height - bottomGap - if (nav) navHeight + bottomGap else 0.dp)
+            val miniBottom = (height - bottomGap - if (nav) navHeight + bottomGap - navShift else 0.dp)
                 .coerceAtLeast(0.dp)
             val miniTop = (miniBottom - miniHeight).coerceAtLeast(0.dp)
             val density = LocalDensity.current
@@ -318,21 +326,25 @@ internal fun PlayerChrome(
             val reserved = if (!mini && !nav) 0.dp else bottomGap +
                 (if (mini) miniHeight + 10.dp else 0.dp) +
                 (if (mini && nav) bottomGap else 0.dp) +
-                (if (nav) navHeight else 0.dp)
-            val navTop = height - navHeight - bottomGap
-            // The page's fade ends at the gesture area. Carry it to the edge of the screen.
+                (if (nav) navHeight - navShift else 0.dp)
             val gestureArea = systemBars.calculateBottomPadding()
+            // Leave through the gesture area as well. Stopping above it left a strip that vanished at once.
+            val navSlide = navShift + gestureArea * hide
+            val navTop = height - navHeight - bottomGap + navSlide
+            // The page's fade ends at the gesture area. Carry it to the edge of the screen.
             if (overlay) Box(Modifier.align(Alignment.BottomCenter).offset(y = gestureArea)
                 .fillMaxWidth().height(gestureArea)
                 .graphicsLayer { alpha = (1f - progress * 1.6f).coerceAtLeast(0f) }
                 .background((if (prefs.amoled) Color.Black else Obsidian).copy(.97f)))
             Column(
                 Modifier.fillMaxSize().graphicsLayer { alpha = (1f - progress * 1.6f).coerceAtLeast(0f) }
-                    .dockBackdrop(overlay && progress < .65f, miniTop, if (mini) miniHeight else 0.dp, navTop, navHeight)
+                    .then(if (canHide) Modifier.nestedScroll(scrollBars) else Modifier)
+                    .dockBackdrop(overlay && progress < .65f, miniTop, if (mini) miniHeight else 0.dp, navTop, if (hide < 1f) navHeight else 0.dp, hide)
                     .then(if (expanded) Modifier.clearAndSetSemantics {} else Modifier),
             ) {
                 // Lists scroll beneath the glass, but the final row can always clear both pills.
-                CompositionLocalProvider(LocalDockInset provides if (overlay) reserved else 0.dp) { content() }
+                CompositionLocalProvider(LocalRevealDock provides restoreDock,
+                    LocalDockInset provides if (overlay) reserved else 0.dp) { content() }
                 if (!overlay) Spacer(Modifier.height(reserved.coerceAtLeast(0.dp)))
             }
 
@@ -530,15 +542,15 @@ internal fun PlayerChrome(
                 Box(Modifier.matchParentSize().zIndex(if (expanded) 0f else 1f).then(
                     if (enableFloating) Modifier else Modifier.clearAndSetSemantics {}
                 )) {
-                    if (nav && progress < .34f) {
+                    if (nav && hide < 1f && progress < .34f) {
                         FloatingNavigation(
-                            basePage, accent, background, motion, navHeight, enableFloating, navigate, search,
+                            basePage, accent, background, motion, navHeight, enableFloating && hide < .4f, navigate, search,
                             searching, query, onQuery, exitSearch,
                             Modifier.align(Alignment.BottomCenter).padding(
                                 start = NavMargin, end = NavMargin, bottom = bottomGap,
                             ).graphicsLayer {
-                                alpha = (1f - 3f * progress).coerceAtLeast(0f)
-                                translationY = (44.dp * progress).toPx()
+                                alpha = (1f - 3f * progress).coerceAtLeast(0f) * (1f - hide * hide)
+                                translationY = (navSlide + 44.dp * progress).toPx()
                                 val navScale = lerp(1f, .96f, progress)
                                 scaleX = navScale
                                 scaleY = navScale

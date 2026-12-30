@@ -83,6 +83,8 @@ internal fun SettingsPage(
     val tick = rememberTick()
     val menuScroll = rememberScrollState()
     var destination by rememberSaveable { mutableStateOf("") }
+    val revealDock = LocalRevealDock.current
+    LaunchedEffect(destination) { revealDock() }
     androidx.activity.compose.BackHandler(visible && destination.isNotEmpty()) { destination = "" }
     AnimatedContent(destination, transitionSpec = {
         if (!motion) EnterTransition.None togetherWith ExitTransition.None
@@ -594,7 +596,7 @@ internal fun SettingsPage(
             }
         SectionLabel("What’s new")
         for ((version, notes) in listOf(
-            "0.9.9" to "The navigation bar stays in place while you scroll. Pulling up the mini-player follows your finger all the way, and its cover stays put when you swipe between tracks. Now Playing opens more smoothly, and Artwork corners shows a preview and applies to more covers.",
+            "0.9.9" to "The navigation bar slides fully off the screen when it hides, without popping. Effects keeps speed, pitch and the sleep timer, while crossfade and the equalizer are in Settings. Pulling up the mini-player follows your finger all the way, and its cover stays put when you swipe between tracks. Now Playing opens more smoothly, and Artwork corners shows a preview and applies to more covers.",
             "0.9.1" to "One glass style across every screen, simpler imports and an editor that matches the player. Fixes deleted sounds coming back and choosing playlist covers. Backups now keep your settings and covers.",
             "0.9.0" to "Refined Liquid and Frosted Glass, smoother navigation, more fluid artwork and player transitions, and better layouts on smaller screens.",
             "0.8.8" to "Smoother player and tab transitions, refined glass, more room for large text and a queue that follows shuffle.",

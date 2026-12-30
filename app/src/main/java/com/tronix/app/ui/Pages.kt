@@ -1243,10 +1243,8 @@ internal fun PlayerPage(
                                 player.playbackParameters =
                                     PlaybackParameters(speed, 2.0.pow(it / 12.0).toFloat())
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Label("Playback settings")
-                        Spacer(Modifier.height(10.dp))
-                        AudioOptions(app, prefs)
+                        Spacer(Modifier.height(14.dp))
+                        SettingsGroup { SleepTimer(app, prefs) }
                     }
                 }
             }

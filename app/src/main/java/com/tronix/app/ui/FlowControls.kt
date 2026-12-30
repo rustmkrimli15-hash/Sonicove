@@ -14,11 +14,8 @@ import com.tronix.app.Tronix
 import kotlinx.coroutines.*
 
 @Composable
-internal fun AudioOptions(app: Tronix, prefs: TronixPrefs) {
+internal fun SleepTimer(app: Tronix, prefs: TronixPrefs) {
     val scope = rememberCoroutineScope()
-    fun <T> save(key: Preferences.Key<T>, value: T) {
-        scope.launch { app.settings.edit { it[key] = value } }
-    }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(prefs.sleepUntil) {
         while (now < prefs.sleepUntil) {
@@ -26,12 +23,23 @@ internal fun AudioOptions(app: Tronix, prefs: TronixPrefs) {
             delay(1000)
         }
     }
+    AppearanceChoices("Sleep timer" + if (prefs.sleepUntil > now) " · " + time(prefs.sleepUntil-now) else "",
+        listOf(0,15,30,45,60,90), if (prefs.sleepUntil > now) -1 else 0,
+        { if (it == 0) "Off" else "$it min" }) { minutes ->
+        scope.launch { app.settings.edit {
+            it[timerKey] = if (minutes == 0) 0L else System.currentTimeMillis() + minutes * 60000L
+        } }
+    }
+}
+
+@Composable
+internal fun AudioOptions(app: Tronix, prefs: TronixPrefs) {
+    val scope = rememberCoroutineScope()
+    fun <T> save(key: Preferences.Key<T>, value: T) {
+        scope.launch { app.settings.edit { it[key] = value } }
+    }
     SettingsGroup {
-        AppearanceChoices("Sleep timer" + if (prefs.sleepUntil > now) " · " + time(prefs.sleepUntil-now) else "",
-            listOf(0,15,30,45,60,90), if (prefs.sleepUntil > now) -1 else 0,
-            { if (it == 0) "Off" else "$it min" }) {
-            save(timerKey, if (it == 0) 0L else System.currentTimeMillis()+it*60000L)
-        }
+        SleepTimer(app, prefs)
         AppearanceChoices("Crossfade · ordered playback", listOf(0,2,4,6), prefs.fade,
             { if (it == 0) "Off" else "$it s" }) { save(fadeKey, it) }
     }

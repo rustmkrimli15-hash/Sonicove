@@ -667,14 +667,23 @@ class PlayerChromeTest {
             val dockTop = node("Open Now Playing").top
             val center = activity.resources.displayMetrics.widthPixels / 2
             val touch = Rect(center, dockTop / 2, center + 1, dockTop / 2 + 1)
+            // Compose moves the same nodes during the slide. The accessibility cache
+            // can still hold their pre-scroll bounds after the animation finishes.
+            fun dockMoved(collapsed: Boolean): Boolean {
+                if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+                val top = bounds("Open Now Playing")?.top ?: return false
+                return if (collapsed) top > dockTop + 35 * density && bounds("Quick search") == null
+                else kotlin.math.abs(top - dockTop) <= 2 * density && bounds("Quick search") != null
+            }
             drag(touch, -100 * density)
-            SystemClock.sleep(700)
-            if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
-            assertEquals("The mini-player stays put while scrolling", dockTop.toFloat(),
-                node("Open Now Playing").top.toFloat(), 2 * density)
-            assertNotNull("Navigation stays while scrolling", bounds("Quick search"))
+            await("scroll moves the mini-player down and hides navigation") {
+                dockMoved(collapsed = true)
+            }
+            saveScreenshot("collapsed-navigation")
             drag(touch, 155 * density)
-            SystemClock.sleep(500)
+            await("reverse scroll restores the navigation bar") {
+                dockMoved(collapsed = false)
+            }
             node("Library row 9")
             val scroll = generateSequence(accessibilityNode("Library row 9")) { it.parent }
                 .first { it.isScrollable }
@@ -966,6 +975,104 @@ class PlayerChromeTest {
             assertTrue("The player follows the finger: ${pulled!!.width()} of ${opened.width()} px",
                 pulled.width() > opened.width() * .75f)
         } finally {
+            onMain { player.clearMediaItems(); player.release(); activity.finish() }
+            discard(sound)
+        }
+    }
+
+    @Test
+    fun navigationBarSlidesAwayWithoutPopping() = runBlocking<Unit> {
+        val sounds = (1..12).map { fixture("Slide row $it", Color.WHITE) }
+        fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(
+            automation.executeShellCommand(command)).use { String(it.readBytes()).trim() }
+        val scale = shell("settings get global animator_duration_scale")
+        val activity = openApp()
+        // Slow the slide down enough to photograph it. The app only notices while it is open.
+        shell("settings put global animator_duration_scale 30")
+        val player = connect()
+        try {
+            onMain {
+                player.setMediaItems(listOf(sounds.last().item(app)))
+                player.prepare()
+            }
+            val dockTop = node("Open Now Playing").top
+            clickAction("Library")
+            node("Slide row 12")
+            // The page change is slowed down as well.
+            SystemClock.sleep(11_000)
+            val center = activity.resources.displayMetrics.widthPixels / 2
+            val touch = Rect(center, dockTop / 2, center + 1, dockTop / 2 + 1)
+            // Only the strip under the page: the bar crosses it last on its way out.
+            fun strip(): Float {
+                val image = automation.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false)
+                val height = (20 * density).toInt()
+                val from = (32 * density).toInt()
+                val pixels = IntArray((image.width / 3 - from) * height)
+                image.getPixels(pixels, 0, image.width / 3 - from, from, image.height - height,
+                    image.width / 3 - from, height)
+                return pixels.sumOf { Color.red(it) + Color.green(it) + Color.blue(it) } / 3f / pixels.size
+            }
+            drag(touch, -100 * density)
+            val light = mutableListOf(strip())
+            val end = SystemClock.uptimeMillis() + 14_000
+            while (SystemClock.uptimeMillis() < end) light += strip()
+            Log.i("TronixDock", "strip light: $light")
+            if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            assertNull("Navigation hides on scroll", bounds("Quick search"))
+            val whole = light.max() - light.last()
+            assertTrue("The bar crosses the strip: $light", whole > 3f)
+            // It used to stop above the gesture area, where its last sliver vanished at full strength.
+            val sliver = light.last { it != light.last() } - light.last()
+            assertTrue("The last visible part must be faint, $sliver of $whole: $light", sliver < whole * .25f)
+        } finally {
+            shell("settings put global animator_duration_scale ${scale.takeIf { it.toFloatOrNull() != null } ?: "1"}")
+            // Let the open app notice, or the next check runs in slow motion.
+            SystemClock.sleep(1500)
+            onMain { player.clearMediaItems(); player.release(); activity.finish() }
+            discard(*sounds.toTypedArray())
+        }
+    }
+
+    @Test
+    fun effectsHoldsOnlySpeedPitchAndSleepTimer() = runBlocking<Unit> {
+        val timer = androidx.datastore.preferences.core.longPreferencesKey("sleepUntil")
+        val before = app.settings.data.first()[timer]
+        val sound = fixture("Effects check", Color.MAGENTA, seconds = 180)
+        val activity = openApp()
+        val player = connect()
+        try {
+            onMain {
+                player.setMediaItems(listOf(sound.item(app)))
+                player.prepare()
+            }
+            clickAction("Open Now Playing")
+            node("Playback position")
+            clickAction("Effects")
+            node("Speed")
+            node("Pitch")
+            node("Sleep timer")
+            SystemClock.sleep(600)
+            saveScreenshot("effects-trimmed")
+            assertNull("Crossfade lives in Settings", bounds("Crossfade · ordered playback"))
+            assertNull("The equalizer lives in Settings", bounds("EQUALIZER"))
+            val start = System.currentTimeMillis()
+            clickAction("15 min")
+            await("sleep timer is set") {
+                val until = runBlocking { app.settings.data.first() }[timer] ?: 0L
+                until - start in 14 * 60_000L..16 * 60_000L
+            }
+            clickAction("Off")
+            await("sleep timer is off") { runBlocking { app.settings.data.first() }[timer] == 0L }
+            back()
+            node("Playback position")
+            back()
+            clickAction("Settings")
+            clickAction("Playback")
+            node("Sleep timer")
+            node("Crossfade · ordered playback")
+            node("EQUALIZER")
+        } finally {
+            app.settings.edit { if (before == null) it.remove(timer) else it[timer] = before }
             onMain { player.clearMediaItems(); player.release(); activity.finish() }
             discard(sound)
         }
