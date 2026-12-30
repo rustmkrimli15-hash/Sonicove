@@ -1,5 +1,15 @@
 # Changes
 
+## Sonicove 0.9.9 preview
+
+- The navigation bar and mini-player stay in place while you scroll.
+- Pulling up the mini-player follows your finger all the way and shows Now Playing as it grows. Pull back down to cancel.
+- Swiping the mini-player to change tracks moves only the title. The cover stays in its progress ring.
+- Now Playing opens from the center instead of the left, and its first opening after a start is smoother.
+- Opening Edit sound or the queue from Now Playing no longer flashes the page behind it, and going back returns straight to the full player.
+- Artwork corners goes from Rounded to Soft to Sharp, shows a preview and applies to more covers, including the library and playlists.
+- Removes the highlight that stopped halfway across the mini-player and the light strip below the navigation bar.
+
 ## Sonicove 0.9.1 preview
 
 - Uses one glass surface, one accent color and one row style across Import, the editor, Playlists, Queue, selection, sheets, dialogs and Settings. Sliders, switches, chips, text fields and messages are the app's own.

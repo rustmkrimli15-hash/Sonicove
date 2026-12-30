@@ -2,7 +2,7 @@
 
 Sonicove is a native Android sound library for importing, playing and editing audio. Share a video or audio file, select local files, or import an accessible public TikTok link. Imported sounds are stored in the app's private storage and can be played offline. A fresh installation starts with an empty library.
 
-The current project is a **0.9.1 preview**. It was previously called Tronix; the Android package remains `com.tronix.app`.
+The current project is a **0.9.9 preview**. It was previously called Tronix; the Android package remains `com.tronix.app`.
 
 ## Features
 

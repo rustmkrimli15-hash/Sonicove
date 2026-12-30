@@ -667,47 +667,41 @@ class PlayerChromeTest {
             val dockTop = node("Open Now Playing").top
             val center = activity.resources.displayMetrics.widthPixels / 2
             val touch = Rect(center, dockTop / 2, center + 1, dockTop / 2 + 1)
-            // Compose moves the same nodes during the slide. The accessibility cache
-            // can still hold their pre-scroll bounds after the animation finishes.
-            fun dockMoved(collapsed: Boolean): Boolean {
-                if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
-                val top = bounds("Open Now Playing")?.top ?: return false
-                return if (collapsed) top > dockTop + 35 * density && bounds("Quick search") == null
-                else kotlin.math.abs(top - dockTop) <= 2 * density && bounds("Quick search") != null
-            }
             drag(touch, -100 * density)
-            await("scroll moves the mini-player down and hides navigation") {
-                dockMoved(collapsed = true)
-            }
-            saveScreenshot("collapsed-navigation")
+            SystemClock.sleep(700)
+            if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            assertEquals("The mini-player stays put while scrolling", dockTop.toFloat(),
+                node("Open Now Playing").top.toFloat(), 2 * density)
+            assertNotNull("Navigation stays while scrolling", bounds("Quick search"))
             drag(touch, 155 * density)
-            await("reverse scroll restores the navigation bar") {
-                dockMoved(collapsed = false)
-            }
+            SystemClock.sleep(500)
             node("Library row 9")
             val scroll = generateSequence(accessibilityNode("Library row 9")) { it.parent }
                 .first { it.isScrollable }
-            for (step in 1..4) {
+            for (step in 1..12) {
                 if (!scroll.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) break
                 SystemClock.sleep(450)
+            }
+            // Other tests may leave older sounds below these rows, so use whichever row is last.
+            fun lastMenu(): Rect? {
+                val menus = mutableListOf<Rect>()
+                fun collect(node: AccessibilityNodeInfo) {
+                    if (node.isVisibleToUser && node.contentDescription?.toString() == "Sound actions")
+                        menus += Rect().also(node::getBoundsInScreen)
+                    for (i in 0 until node.childCount) node.getChild(i)?.let(::collect)
+                }
+                automation.rootInActiveWindow?.let(::collect)
+                return menus.maxByOrNull { it.bottom }
             }
             // With a transparent dock the last row can first become visible behind it.
             await("last row clears the fade and player") {
                 if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
-                val last = bounds("Library row 1") ?: return@await false
+                val last = lastMenu() ?: return@await false
                 val mini = bounds("Open Now Playing") ?: return@await false
                 last.bottom + 28 * density < mini.top
             }
             saveScreenshot("library-end")
-            val menu = Rect().also {
-                val row = generateSequence(accessibilityNode("Library row 1")) { it.parent }
-                    .first { node -> node.isClickable }
-                row.getBoundsInScreen(it)
-            }
-            val x = menu.right - 24 * density
-            val y = menu.exactCenterY()
-            val down = pointer(MotionEvent.ACTION_DOWN, x, y)
-            pointer(MotionEvent.ACTION_UP, x, y, down)
+            tap(lastMenu()!!)
             node("Close sound actions")
             back()
             clickAction("Open Now Playing")
@@ -910,6 +904,70 @@ class PlayerChromeTest {
         } finally {
             onMain { player.clearMediaItems(); player.release(); activity.finish() }
             discard(short, long)
+        }
+    }
+
+    @Test
+    fun miniPlayerArtworkFollowsPullsButStaysInItsRingOnSwipes() = runBlocking<Unit> {
+        val color = Color.rgb(20, 240, 40)
+        val sound = fixture("Held cover", color, seconds = 180)
+        val activity = openApp()
+        val player = connect()
+        try {
+            onMain {
+                player.setMediaItems(listOf(sound.item(app)))
+                player.prepare()
+            }
+            val bar = node("Open Now Playing")
+            val screen = activity.resources.displayMetrics
+            // The solid cover is the only exact match. The glass only carries a blurred tint of it.
+            fun cover(): Rect? {
+                val shot = automation.takeScreenshot() ?: return null
+                val image = shot.copy(Bitmap.Config.ARGB_8888, false)
+                val found = Rect(image.width, image.height, 0, 0)
+                for (y in 0 until image.height step 4) for (x in 0 until image.width step 4) {
+                    val c = image.getPixel(x, y)
+                    if (kotlin.math.abs(Color.red(c) - 20) < 14 && kotlin.math.abs(Color.green(c) - 240) < 14 &&
+                        kotlin.math.abs(Color.blue(c) - 40) < 14) found.union(x, y)
+                }
+                return found.takeIf { it.width() > 20 * density }
+            }
+            await("cover in the ring") { cover()?.let { it.top > screen.heightPixels / 2 } == true }
+            SystemClock.sleep(700)
+            val rest = cover()!!
+            for (dx in listOf(-110f, 110f)) {
+                val down = pointer(MotionEvent.ACTION_DOWN, bar.exactCenterX(), bar.exactCenterY())
+                for (step in 1..8) {
+                    SystemClock.sleep(16)
+                    pointer(MotionEvent.ACTION_MOVE, bar.exactCenterX() + dx * density * step / 8, bar.exactCenterY(), down)
+                }
+                SystemClock.sleep(500)
+                val held = cover()
+                pointer(MotionEvent.ACTION_CANCEL, bar.exactCenterX(), bar.exactCenterY(), down)
+                assertNotNull("Cover stays in view during a swipe", held)
+                assertEquals("Cover stays in its ring", rest.exactCenterX(), held!!.exactCenterX(), 5 * density)
+                SystemClock.sleep(500)
+            }
+            val down = pointer(MotionEvent.ACTION_DOWN, bar.exactCenterX(), bar.exactCenterY())
+            val end = bar.exactCenterY() - screen.heightPixels * .72f
+            for (step in 1..20) {
+                SystemClock.sleep(16)
+                pointer(MotionEvent.ACTION_MOVE, bar.exactCenterX(),
+                    bar.exactCenterY() + (end - bar.exactCenterY()) * step / 20, down)
+            }
+            SystemClock.sleep(600)
+            val pulled = cover()
+            saveScreenshot("pulled")
+            pointer(MotionEvent.ACTION_UP, bar.exactCenterX(), end, down)
+            node("Playback position")
+            SystemClock.sleep(900)
+            val opened = cover()!!
+            assertNotNull("Cover stays in view during a pull", pulled)
+            assertTrue("The player follows the finger: ${pulled!!.width()} of ${opened.width()} px",
+                pulled.width() > opened.width() * .75f)
+        } finally {
+            onMain { player.clearMediaItems(); player.release(); activity.finish() }
+            discard(sound)
         }
     }
 

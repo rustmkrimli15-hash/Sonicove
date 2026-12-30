@@ -101,7 +101,7 @@ internal fun RowCover(sound: Sound?, size: Dp, radius: Int, current: Boolean) {
 @Composable
 fun CollectionRow(name: String, count: Int, liked: Boolean, covers: List<String> = emptyList(), smart: Boolean = false, open: () -> Unit) {
     MediaRow(name, count.countLabel("sound"), onClick = open, cover = {
-        val shape = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp))
+        val shape = Modifier.size(52.dp).clip(RoundedCornerShape(LocalAppearance.current.coverStyle.rowRadius.dp))
         if (liked || smart) SmartCover(name, shape)
         else if (covers.isNotEmpty()) ArtMosaic(covers, shape)
         else Box(shape.background(Color.White.copy(.08f)), contentAlignment = Alignment.Center) {
@@ -136,7 +136,7 @@ private fun SmartCover(name: String, modifier: Modifier) {
         "Never played" -> Icons.Rounded.Headphones to 1
         else -> Icons.Rounded.History to 3
     }
-    Box(modifier.clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(playlistGradients[palette])),
+    Box(modifier.clip(RoundedCornerShape((LocalAppearance.current.coverStyle.rowRadius + 2).dp)).background(Brush.linearGradient(playlistGradients[palette])),
         contentAlignment = Alignment.Center) {
         Icon(icon, null, Modifier.fillMaxSize(.94f).offset(10.dp, 11.dp).rotate(-18f), tint = Color.White.copy(.18f))
         Icon(icon, null, Modifier.fillMaxSize(.48f), tint = Color.White)
@@ -156,7 +156,7 @@ internal fun PlaylistHeader(name: String, covers: List<String>, count: Int, smar
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             val artwork = Modifier.size(if (LocalDensity.current.fontScale > 1.2f) 70.dp else 88.dp).reveal(1, lift = 8)
             if (smart) SmartCover(name, artwork)
-            else if (covers.isNotEmpty()) ArtMosaic(covers, artwork.clip(RoundedCornerShape(16.dp)))
+            else if (covers.isNotEmpty()) ArtMosaic(covers, artwork.clip(RoundedCornerShape((LocalAppearance.current.coverStyle.rowRadius + 2).dp)))
             else Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, Modifier.size(60.dp), tint = accent)
             Column(Modifier.weight(1f).padding(start = 14.dp)) {
                 Text(name, fontFamily = TronixHeadlineFont, fontSize = 23.sp, lineHeight = 27.sp,
@@ -410,7 +410,7 @@ internal fun Home(
                 flingBehavior = rememberSnapFlingBehavior(rail, SnapPosition.Start),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 itemsIndexed(played, key = { _, it -> it.id }) { index, track ->
-                    Column(Modifier.railDepth(rail, index, motion).width(106.dp).clip(RoundedCornerShape(14.dp)).clickable { play(track) }.padding(top = 8.dp)) {
+                    Column(Modifier.railDepth(rail, index, motion).width(106.dp).clip(RoundedCornerShape(prefs.coverStyle.rowRadius.dp)).clickable { play(track) }.padding(top = 8.dp)) {
                         Cover(track, Modifier.size(106.dp))
                         Text(track.title, Modifier.padding(top = 6.dp), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -893,6 +893,9 @@ internal fun importStage(state: ImportState?): String = when (state?.stage) {
     else -> state.stage
 }
 
+// The page can be built in this many steps, one per frame.
+internal const val PLAYER_STAGES = 6
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun PlayerPage(
@@ -920,6 +923,8 @@ internal fun PlayerPage(
     edit: () -> Unit,
     share: () -> Unit,
     onSetLoop: (Int) -> Unit,
+    visible: Boolean = true,
+    stage: Int = PLAYER_STAGES,
 ) {
     if (sound == null || player == null) {
         Text("Select a sound to play.", Modifier.padding(20.dp))
@@ -959,6 +964,10 @@ internal fun PlayerPage(
     }
 
     var details by rememberSaveable { mutableStateOf(false) }
+    // The page stays composed while closed, so its sheets must close with it.
+    LaunchedEffect(visible) {
+        if (!visible) { effects = false; showLoopSheet = false; details = false }
+    }
     val dock: @Composable () -> Unit = {
         val loopBadge = when {
             player.repeatMode == Player.REPEAT_MODE_ONE && loopTotal > 0 ->
@@ -1043,7 +1052,7 @@ internal fun PlayerPage(
                 Spacer(Modifier.height(artTop - 10.dp))
                 frame()
                 Spacer(Modifier.weight(1f))
-                dock()
+                if (stage >= 6) dock()
                 Spacer(Modifier.height(6.dp))
             }
         }
@@ -1058,7 +1067,7 @@ internal fun PlayerPage(
                 frame()
             }
             Spacer(Modifier.height(if (wide) 0.dp else if (compact) 12.dp else 18.dp))
-            TrackTransition(sound, swipeOffset, direction, Modifier.fillMaxWidth()
+            if (stage >= 2) TrackTransition(sound, swipeOffset, direction, Modifier.fillMaxWidth()
                 .graphicsLayer {
                     translationY = 9.dp.toPx() * (1f - reveal.value)
                     scaleX = .84f + .16f * reveal.value
@@ -1079,7 +1088,7 @@ internal fun PlayerPage(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(title, style = heading, maxLines = if (wide) 1 else 2, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(4.dp))
-                        Text(artist, modifier = if (motion) Modifier.basicMarquee(
+                        Text(artist, modifier = if (motion && visible) Modifier.basicMarquee(
                             initialDelayMillis = 2600, repeatDelayMillis = 2900, velocity = 29.dp) else Modifier,
                             style = byline, color = Color.White.copy(.79f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -1090,11 +1099,15 @@ internal fun PlayerPage(
             val end = sound.duration.toFloat().coerceAtLeast(1f)
             val shown = (scrub ?: position).coerceIn(0f, end)
             val app = LocalContext.current.applicationContext as Tronix
-            val peaks by produceState<FloatArray?>(null, sound.id) {
-                value = null
+            var peaksFor by remember { mutableStateOf<String?>(null) }
+            val peaks by produceState<FloatArray?>(null, sound.id, visible) {
+                if (peaksFor != sound.id) value = null
+                // Decoding a whole track can wait until someone looks at it.
+                if (!visible || value != null) return@produceState
+                peaksFor = sound.id
                 try { value = Studio.waveform(app, sound) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
             }
-            Box(contentAlignment = Alignment.Center) {
+            if (stage >= 3) Box(contentAlignment = Alignment.Center) {
             val placeholder = remember { floatArrayOf(0f) }
             PlaybackWave(peaks ?: placeholder, shown / end, accent, active && motion && playing && scrub == null,
                     prefs.ambientGlow && !prefs.amoled, scrub != null)
@@ -1122,7 +1135,7 @@ internal fun PlayerPage(
             )
             }
             val remainingMs = (sound.duration - shown.toLong()).coerceAtLeast(0L)
-            Row(
+            if (stage >= 4) Row(
                 Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1157,7 +1170,7 @@ internal fun PlayerPage(
             }
             Spacer(Modifier.height(4.dp))
             // Keep the primary controls visible above the action dock.
-            Row(
+            if (stage >= 5) Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth().graphicsLayer {
@@ -1201,7 +1214,7 @@ internal fun PlayerPage(
                     Icon(Icons.Rounded.Tune, "Effects", tint = if (effects) accent else Color.White)
                 }
             }
-            if (!wide) {
+            if (!wide && stage >= 6) {
                 Spacer(Modifier.height(if (compact) 6.dp else 12.dp))
                 dock()
             }

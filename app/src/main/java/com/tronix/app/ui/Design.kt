@@ -115,12 +115,12 @@ internal fun GlassCard(
 }
 
 @Composable
-fun Cover(sound: Sound?, modifier: Modifier = Modifier, radius: Int = 14) {
+fun Cover(sound: Sound?, modifier: Modifier = Modifier, radius: Int = LocalAppearance.current.coverStyle.rowRadius) {
     CoverPath(sound?.art, modifier, radius)
 }
 
 @Composable
-internal fun CoverPath(path: String?, modifier: Modifier, radius: Int = 14) {
+internal fun CoverPath(path: String?, modifier: Modifier, radius: Int = LocalAppearance.current.coverStyle.rowRadius) {
     val context = LocalContext.current
     BoxWithConstraints(modifier) {
         val pixels = with(LocalDensity.current) {

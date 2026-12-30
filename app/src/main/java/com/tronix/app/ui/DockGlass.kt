@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-internal val LocalRevealDock = compositionLocalOf<() -> Unit> { {} }
 internal val LocalDockInset = compositionLocalOf { 0.dp }
 internal val DockMargin = 12.dp
 internal val NavMargin = 20.dp
@@ -122,30 +121,4 @@ internal fun Modifier.dockBackdrop(
             }
         }
     }.graphicsLayer()
-}
-
-// Follow deliberate vertical scrolling without consuming it or reacting to flings,
-// horizontal carousels, programmatic scrolling or small changes of direction.
-internal class DockScroll(private val threshold: Float, private val hide: (Boolean) -> Unit) :
-    NestedScrollConnection {
-    private var distance = 0f
-
-    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-        if (source == NestedScrollSource.UserInput && available.y > 0f) track(available.y)
-        return Offset.Zero
-    }
-
-    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-        if (source == NestedScrollSource.UserInput && consumed.y < 0f) track(consumed.y)
-        return Offset.Zero
-    }
-
-    private fun track(dy: Float) {
-        if (dy * distance < 0f) distance = 0f
-        distance += dy
-        if (abs(distance) >= threshold) {
-            hide(distance < 0f)
-            distance = 0f
-        }
-    }
 }

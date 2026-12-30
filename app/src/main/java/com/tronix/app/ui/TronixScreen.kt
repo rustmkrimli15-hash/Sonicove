@@ -29,6 +29,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
@@ -420,15 +421,7 @@ fun TronixScreen(
             headlineSmall = type.headlineSmall.copy(fontFamily = TronixHeadlineFont, fontWeight = FontWeight.Bold),
         ) },
         colorScheme =
-            darkColorScheme(
-                primary = themeAccent,
-                onPrimary = prefs.accentTheme.onColor,
-                surface = Panel,
-                background = bg,
-                onBackground = Color(0xFFF6F3FA),
-                onSurface = Color(0xFFF6F3FA),
-                secondaryContainer = Color(0xFF332D46),
-            )
+            tronixColors(themeAccent, prefs.accentTheme.onColor, bg)
     ) {
         Surface(
             color = Color.Transparent,
@@ -535,7 +528,8 @@ fun TronixScreen(
                             val direction = if (if (tabs) to > from else to < 0) 1 else -1
                             val fromPlayer = targetState.startsWith("Editor:") || targetState == "Queue"
                             val gap = if (fromPlayer) 0 else 24
-                            (fadeIn(tween(204, delayMillis = gap)) +
+                            // The player is gone at once, so start partly visible to avoid a blank screen.
+                            (fadeIn(tween(204, delayMillis = gap), if (fromPlayer) .6f else 0f) +
                                 androidx.compose.animation.slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) {
                                     direction * it / if (tabs) 10 else 6
                                 }).togetherWith(if (fromPlayer) ExitTransition.None else
@@ -553,6 +547,10 @@ fun TronixScreen(
                         Modifier.fillMaxSize().then(
                             if (activePage != basePage) Modifier.clearAndSetSemantics {} else Modifier
                         )
+                        // The player covered this page. Without it the page would flash behind the new one.
+                        .graphicsLayer {
+                            alpha = if (activePage != basePage && basePage in listOf("Editor", "Queue")) 0f else 1f
+                        }
                     ) {
                         when (activePage) {
                         "Import" ->
@@ -1172,3 +1170,18 @@ fun TronixScreen(
     }
 }
 }
+
+// Material compares its colors by identity: a new copy on each update would redraw every screen.
+@Composable
+internal fun tronixColors(accent: Color, onAccent: Color, background: Color): ColorScheme =
+    remember(accent, onAccent, background) {
+        darkColorScheme(
+            primary = accent,
+            onPrimary = onAccent,
+            surface = Panel,
+            background = background,
+            onBackground = Color(0xFFF6F3FA),
+            onSurface = Color(0xFFF6F3FA),
+            secondaryContainer = Color(0xFF332D46),
+        )
+    }

@@ -161,19 +161,26 @@ internal fun PlayerChrome(
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val mini = sound != null && basePage != "Editor" && basePage != "Queue" && !typing
     val latestClose by rememberUpdatedState(close)
+    // Run the player page's first composition in pieces before anyone opens it. Its code is
+    // still uncompiled after an install, and building it all in the opening frame skips the slide.
+    val canPrepare = sound != null && player != null
+    var pageStage by remember { mutableIntStateOf(0) }
+    val lastTouch = remember { longArrayOf(0L) }
+    LaunchedEffect(canPrepare) {
+        if (!canPrepare) { pageStage = 0; return@LaunchedEffect }
+        delay(PREPARE_DELAY)
+        while (pageStage < PLAYER_STAGES) {
+            while (android.os.SystemClock.uptimeMillis() - lastTouch[0] < PREPARE_QUIET) delay(100)
+            pageStage++
+            withFrameNanos { }
+            delay(50)
+        }
+    }
     val bottomGap = spacing.gap.dp
     val fontScale = LocalDensity.current.fontScale
     val miniHeight = miniPlayerHeight(prefs, fontScale)
     val frosted = prefs.glassStyle == GlassStyle.Frosted
     val navHeight = spacing.navHeight.dp
-    val canHide = nav && mini && !searching && !expanded
-    var hidden by remember(basePage, canHide) { mutableStateOf(false) }
-    val threshold = with(LocalDensity.current) { 10.dp.toPx() }
-    val scrollBars = remember(basePage, canHide, threshold) { DockScroll(threshold) { hidden = it } }
-    val restoreDock: () -> Unit = remember(scrollBars) { { hidden = false } }
-    val hide by animateFloatAsState(if (canHide && hidden) 1f else 0f,
-        if (motion) tween(if (frosted) 365 else 310, easing = FastOutSlowInEasing) else snap(), label = "Dock scroll")
-    val navShift = (navHeight + bottomGap) * hide
     val overlay = nav && !searching && android.os.Build.VERSION.SDK_INT >= 31
     val miniAppear by animateFloatAsState(
         targetValue = if (mini || expanded) 1f else 0f,
@@ -194,7 +201,14 @@ internal fun PlayerChrome(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(background)) {
+    Box(Modifier.fillMaxSize().background(background).pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                lastTouch[0] = android.os.SystemClock.uptimeMillis()
+            }
+        }
+    }) {
         if (prefs.ambientGlow && !prefs.amoled)
             AmbientLight(accent, glowStrength, prefs.drift && motion, playing)
 
@@ -211,7 +225,7 @@ internal fun PlayerChrome(
                 else minOf(width - 56.dp, height - controlsHeight, 392.dp).coerceAtLeast(76.dp)
             val artTop = if (wide) PlayerHeader + ((height - PlayerHeader - 76.dp - cover) / 2).coerceAtLeast(10.dp)
                 else ArtworkTop
-            val miniBottom = (height - bottomGap - if (nav) navHeight + bottomGap - navShift else 0.dp)
+            val miniBottom = (height - bottomGap - if (nav) navHeight + bottomGap else 0.dp)
                 .coerceAtLeast(0.dp)
             val miniTop = (miniBottom - miniHeight).coerceAtLeast(0.dp)
             val density = LocalDensity.current
@@ -219,11 +233,24 @@ internal fun PlayerChrome(
             val dismissDistance = with(density) { 104.dp.toPx() }.coerceAtMost(travel * .42f)
             var drag by remember { mutableStateOf<Float?>(null) }
             var dragging by remember { mutableStateOf(false) }
-            val morph = motion && (expanded || collapseToMini) && mini
             val lift = remember(mini, travel) { mutableFloatStateOf(0f) }
             var releaseSpeed by remember { mutableFloatStateOf(0f) }
             var returning by remember { mutableStateOf(false) }
+            // Back from a page that covered the player: show it at full size, not from the mini-player.
+            val pages = remember { arrayOf(page) }
+            val previousPage = remember(page) { pages[0].also { pages[0] = page } }
+            val resumed = expanded && (previousPage == "Editor" || previousPage == "Queue")
+            var resuming by remember(page) { mutableStateOf(resumed) }
+            val enter = remember(page) { Animatable(if (resumed && motion) 0f else 1f) }
+            LaunchedEffect(enter) { enter.animateTo(1f, tween(240, easing = FastOutSlowInEasing)) }
+            fun enterAlpha() = .4f + .6f * enter.value
+            val morph = motion && (expanded || collapseToMini) && mini && !resuming
             LaunchedEffect(expanded, morph, dragging, returning) {
+                if (resuming) {
+                    expansion.snapTo(1f)
+                    resuming = false
+                    return@LaunchedEffect
+                }
                 if ((expanded || returning) && lift.floatValue > 0f) {
                     expansion.snapTo(lift.floatValue)
                     lift.floatValue = 0f
@@ -235,9 +262,9 @@ internal fun PlayerChrome(
                     val velocity = releaseSpeed
                     releaseSpeed = 0f
                     if (morph || returning) {
-                        // Opening builds the whole player page in one long frame. Let it pass before
+                        // Opened before the page was prepared: let its long first frame pass before
                         // the spring's clock starts, or the slide skips ahead by that much.
-                        if (expanded && expansion.value < .45f) repeat(2) { withFrameNanos { } }
+                        if (expanded && expansion.value < .45f && pageStage < PLAYER_STAGES) repeat(2) { withFrameNanos { } }
                         expansion.animateTo(
                             target,
                             spring(dampingRatio = if (frosted) .96f else .87f, stiffness = if (frosted) 330f else 365f, visibilityThreshold = .001f),
@@ -258,7 +285,8 @@ internal fun PlayerChrome(
                     ?: (expansion.value - follow.coerceAtMost(.18f))).coerceIn(0f, 1f)
                 else -> target
             }
-            val showPlayer = expanded || (progress > 0f && lift.floatValue == 0f && !returning)
+            // A pull shows the page as it grows. Until it is prepared, wait for the point where it starts to appear.
+            val showPlayer = expanded || progress > if (pageStage < PLAYER_STAGES) .2f else 0f
             LaunchedEffect(showPlayer) { if (!showPlayer) scroll.scrollTo(0) }
 
             val paneTop = lerp(miniTop, 0.dp, progress)
@@ -276,7 +304,9 @@ internal fun PlayerChrome(
             val coverY = artTop - if (wide) 0.dp else scrollOffset
             val miniCoverY = miniTop + (miniHeight - MiniCover) / 2
             val animatedSize = lerp(MiniCover, cover, progress)
-            val animatedX = lerp(miniCoverX, coverX, progress)
+            // Reach the center early, so the page doesn't unfold from the left edge.
+            val across = 1f - (1f - progress).toDouble().pow(2.5).toFloat()
+            val animatedX = lerp(miniCoverX + MiniCover / 2, coverX + cover / 2, across) - animatedSize / 2
             val animatedY = lerp(miniCoverY, coverY, progress)
             val miniOffsetPx = with(density) { (22.dp * (1f - miniAppear)).toPx() }
             val artworkPauseScale by animateFloatAsState(
@@ -288,17 +318,21 @@ internal fun PlayerChrome(
             val reserved = if (!mini && !nav) 0.dp else bottomGap +
                 (if (mini) miniHeight + 10.dp else 0.dp) +
                 (if (mini && nav) bottomGap else 0.dp) +
-                (if (nav) navHeight - navShift else 0.dp)
-            val navTop = height - navHeight - bottomGap + navShift
+                (if (nav) navHeight else 0.dp)
+            val navTop = height - navHeight - bottomGap
+            // The page's fade ends at the gesture area. Carry it to the edge of the screen.
+            val gestureArea = systemBars.calculateBottomPadding()
+            if (overlay) Box(Modifier.align(Alignment.BottomCenter).offset(y = gestureArea)
+                .fillMaxWidth().height(gestureArea)
+                .graphicsLayer { alpha = (1f - progress * 1.6f).coerceAtLeast(0f) }
+                .background((if (prefs.amoled) Color.Black else Obsidian).copy(.97f)))
             Column(
                 Modifier.fillMaxSize().graphicsLayer { alpha = (1f - progress * 1.6f).coerceAtLeast(0f) }
-                    .then(if (canHide) Modifier.nestedScroll(scrollBars) else Modifier)
-                    .dockBackdrop(overlay && progress < .65f, miniTop, if (mini) miniHeight else 0.dp, navTop, if (hide < 1f) navHeight else 0.dp)
+                    .dockBackdrop(overlay && progress < .65f, miniTop, if (mini) miniHeight else 0.dp, navTop, navHeight)
                     .then(if (expanded) Modifier.clearAndSetSemantics {} else Modifier),
             ) {
                 // Lists scroll beneath the glass, but the final row can always clear both pills.
-                CompositionLocalProvider(LocalRevealDock provides restoreDock,
-                    LocalDockInset provides if (overlay) reserved else 0.dp) { content() }
+                CompositionLocalProvider(LocalDockInset provides if (overlay) reserved else 0.dp) { content() }
                 if (!overlay) Spacer(Modifier.height(reserved.coerceAtLeast(0.dp)))
             }
 
@@ -325,7 +359,12 @@ internal fun PlayerChrome(
                 )
             }
 
-            if (showPlayer) {
+            if (showPlayer || (canPrepare && pageStage > 0)) Box(Modifier.fillMaxSize().layout { measurable, constraints ->
+                // While closed the page waits past the edge. Its first draw is as slow as its first
+                // composition, so it has to be placed, but nothing there can be seen or touched.
+                val page = measurable.measure(constraints)
+                layout(page.width, page.height) { page.place(if (showPlayer) 0 else page.width * 2, 0) }
+            }) {
                 Box(Modifier.matchParentSize().blockTouches())
                 val controlsEnabled = expanded && !dragging && progress >= .84f
                 val pullDown = remember(scroll, dismissDistance, travel, expanded) {
@@ -388,7 +427,7 @@ internal fun PlayerChrome(
                         .then(if (controlsEnabled) Modifier else Modifier.clearAndSetSemantics {})
                         .graphicsLayer {
                             compositingStrategy = CompositingStrategy.ModulateAlpha
-                            alpha = controls
+                            alpha = controls * enterAlpha()
                             // Transform about the artwork center, so the frame, title and
                             // transport follow exactly the same path as the shared cover.
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
@@ -397,7 +436,7 @@ internal fun PlayerChrome(
                             )
                             scaleX = animatedSize / cover
                             scaleY = scaleX
-                            translationX = (animatedX - coverX + (animatedSize - cover) / 2).toPx()
+                            translationX = (animatedX - coverX + (animatedSize - cover) / 2 - 18.dp * (1f - enter.value)).toPx()
                             translationY = (animatedY - coverY + (animatedSize - cover) / 2).toPx()
                         },
                 ) {
@@ -407,6 +446,7 @@ internal fun PlayerChrome(
                         scroll, cover, wide, compact, artColumn, artTop - PlayerHeader, contentReveal,
                         motion, controlsEnabled, prefs, swipeOffset, direction, { direction = it },
                         toggle, like, edit, share, onSetLoop,
+                        visible = showPlayer, stage = if (showPlayer) PLAYER_STAGES else pageStage,
                     )
                 }
                 if (expanded && !controlsEnabled) {
@@ -483,20 +523,22 @@ internal fun PlayerChrome(
 
             // An alpha-zero mini-player still hit-tests over the full-size transport.
             // Remove the floating controls before Now Playing accepts taps.
-            if ((mini || nav) && progress < .84f) {
-                val enableFloating = !expanded && progress < .48f
+            // The mini-player also owns the pull that opens it, so it stays until the finger lifts.
+            val pulling = lift.floatValue > 0f
+            if ((mini || nav) && (progress < .84f || pulling)) {
+                val enableFloating = !expanded && (progress < .48f || pulling)
                 Box(Modifier.matchParentSize().zIndex(if (expanded) 0f else 1f).then(
                     if (enableFloating) Modifier else Modifier.clearAndSetSemantics {}
                 )) {
-                    if (nav && hide < 1f && progress < .34f) {
+                    if (nav && progress < .34f) {
                         FloatingNavigation(
-                            basePage, accent, background, motion, navHeight, enableFloating && hide < .4f, navigate, search,
+                            basePage, accent, background, motion, navHeight, enableFloating, navigate, search,
                             searching, query, onQuery, exitSearch,
                             Modifier.align(Alignment.BottomCenter).padding(
                                 start = NavMargin, end = NavMargin, bottom = bottomGap,
                             ).graphicsLayer {
                                 alpha = (1f - 3f * progress).coerceAtLeast(0f)
-                                translationY = (navShift + 44.dp * progress).toPx()
+                                translationY = (44.dp * progress).toPx()
                                 val navScale = lerp(1f, .96f, progress)
                                 scaleX = navScale
                                 scaleY = navScale
@@ -508,7 +550,7 @@ internal fun PlayerChrome(
                             Modifier.offset(y = miniTop).padding(horizontal = DockMargin)
                                 .fillMaxWidth().height(miniHeight).clip(CircleShape)
                                 .graphicsLayer {
-                                    alpha = (1f - progress * 2.35f).coerceAtLeast(0f) * miniAppear
+                                    alpha = (1f - progress * 4f).coerceAtLeast(0f) * miniAppear
                                     translationY = (paneTop - miniTop).toPx() * .45f
                                     translationX = (animatedX - miniCoverX + (animatedSize - MiniCover) / 2).toPx()
                                     if (!expanded && progress == 0f) {
@@ -520,18 +562,20 @@ internal fun PlayerChrome(
                                 Modifier.fillMaxSize().pointerInput(enableFloating, player, miniDrag) {
                                     if (enableFloating) {
                                         var delta = Offset.Zero
+                                        var vertical: Boolean? = null
                                         val speed = androidx.compose.ui.input.pointer.util.VelocityTracker()
                                         detectDragGestures(onDragStart = {
                                             delta = Offset.Zero
+                                            vertical = null
                                             speed.resetTracking()
                                         }, onDragCancel = {
                                             miniDrag.floatValue = 0f
                                             returning = lift.floatValue > 0f
                                         }, onDragEnd = {
                                             miniDrag.floatValue = 0f
-                                            if (abs(delta.y) > abs(delta.x)) {
+                                            if (vertical == true) {
                                                 val v = -speed.calculateVelocity().y
-                                                if (delta.y < -36.dp.toPx() || (delta.y < -14.dp.toPx() && v > 700.dp.toPx())) {
+                                                if ((delta.y < -36.dp.toPx() && v > -700.dp.toPx()) || (delta.y < -14.dp.toPx() && v > 700.dp.toPx())) {
                                                     releaseSpeed = (v / travel).coerceIn(0f, 4f)
                                                     open()
                                                 } else returning = lift.floatValue > 0f
@@ -542,13 +586,16 @@ internal fun PlayerChrome(
                                             }
                                         }) { event, change ->
                                             speed.addPosition(event.uptimeMillis, event.position)
-                                            if (abs(delta.x) <= 42.dp.toPx() &&
-                                                abs(delta.x + change.x) > 42.dp.toPx() && abs(delta.x) > abs(delta.y)) tick()
+                                            val sideways = delta.x
                                             delta += change
-                                            lift.floatValue = if (motion && abs(delta.y) > abs(delta.x))
-                                                (-delta.y / travel).coerceIn(0f, .42f) else 0f
-                                            if (abs(delta.x) > abs(delta.y))
+                                            // The first movement decides between opening and changing track.
+                                            val up = vertical ?: (abs(delta.y) > abs(delta.x)).also { vertical = it }
+                                            if (up) {
+                                                if (motion) lift.floatValue = (-delta.y / travel).coerceIn(0f, 1f)
+                                            } else {
+                                                if (abs(sideways) <= 42.dp.toPx() && abs(delta.x) > 42.dp.toPx()) tick()
                                                 miniDrag.floatValue = delta.x.coerceIn(-84.dp.toPx(), 84.dp.toPx()) * .55f
+                                            }
                                         }
                                     }
                                 },
@@ -576,18 +623,18 @@ internal fun PlayerChrome(
                         direction = direction,
                         modifier = Modifier.size(cover)
                             .graphicsLayer {
-                                if (!expanded && progress == 0f) {
-                                    alpha = miniAppear
-                                }
+                                alpha = if (!expanded && progress == 0f) miniAppear else enterAlpha()
                                 val scale = (animatedSize / cover) * artworkPauseScale * lerp(1f, breathe?.value ?: 1f, progress)
                                 scaleX = scale
                                 scaleY = scale
                                 translationX = (animatedX + (animatedSize - cover) / 2 -
-                                    if (rtl) width - cover else 0.dp).toPx() + swipeOffset.value
+                                    (if (rtl) width - cover else 0.dp) - 18.dp * (1f - enter.value)).toPx() +
+                                    // In the mini-player only the title slides. The cover belongs to its ring.
+                                    swipeOffset.value * progress
                                 translationY = (animatedY - clipTop + (animatedSize - cover) / 2).toPx() +
                                     if (!expanded && progress == 0f) miniOffsetPx else 0f
                                 translationY += (floatY?.value ?: 0f).dp.toPx() * progress
-                                rotationY = (swipeOffset.value / size.width.coerceAtLeast(1f)) * 8f
+                                rotationY = progress * (swipeOffset.value / size.width.coerceAtLeast(1f)) * 8f
                                 if (prefs.ambientGlow && !prefs.amoled && progress > 0f) {
                                     shadowElevation = 21.dp.toPx() * progress
                                     shape = RoundedCornerShape(cornerRadius)
@@ -601,6 +648,9 @@ internal fun PlayerChrome(
         }
     }
 }
+
+private const val PREPARE_DELAY = 900L
+private const val PREPARE_QUIET = 600L
 
 // Only isolate the small title layer when text actually scrolls.
 @Composable
@@ -634,7 +684,8 @@ internal fun RowScope.MiniContent(
         with(LocalDensity.current) { androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width.toDp() } < 360.dp
     val details = Modifier.weight(1f).fillMaxHeight().then(
         if (onOpen != null) Modifier.semantics { contentDescription = "Open Now Playing" }
-            .clickable(role = Role.Button, onClick = onOpen) else Modifier
+            // The highlight would stop halfway across the bar. The bar itself answers the tap.
+            .clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onOpen) else Modifier
     ).padding(start = RingMargin, end = if (tight) 0.dp else 3.dp)
     Row(details, verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(RingSize), contentAlignment = Alignment.Center) {

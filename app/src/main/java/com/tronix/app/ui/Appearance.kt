@@ -110,12 +110,11 @@ internal enum class AccentTheme(val label: String, val color: Color, val onColor
 internal enum class CoverStyle(
     val label: String,
     val rowRadius: Int,
-    val miniRadius: Int,
     val playerRadius: Int,
 ) {
-    Rounded("Rounded", 14, 14, 28),
-    Soft("Soft", 20, 21, 34),
-    Sharp("Sharp", 6, 6, 12),
+    Rounded("Rounded", 14, 28),
+    Soft("Soft", 8, 16),
+    Sharp("Sharp", 3, 5),
 }
 
 internal data class TronixPrefs(

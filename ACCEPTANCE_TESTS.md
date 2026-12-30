@@ -1,5 +1,14 @@
 # Acceptance tests
 
+## Sonicove 0.9.9 preview
+
+- All 13 JVM tests passed. Android lint reported 0 errors and 37 warnings, the same count as 0.9.1. Verified the optimized APK as 0.9.9 (23), with ARM64 and x86_64 libraries, an intact ZIP, the same permissions and the same signing certificate as 0.9.1.
+- All 27 Android 15 x86_64 debug instrumentation checks passed across two runs. In the full run, 26 passed and `libraryClearsPlayerAndLongTrackKeepsControls` failed, because it expected its own track at the end of the library while sounds from earlier checks were there. The check now uses whichever row is last, and passed on that same library. Only test code changed between the runs. Native extractor startup is included. No live TikTok import was attempted.
+- New checks for a fixed navigation bar, a cover that stays in its ring during swipes, and the order of the corner styles failed before the changes and passed after them. The swipe check also requires the player to follow a pull, which was not seen failing on its own.
+- Filmed swipes, partial and full pulls, opening, closing, Edit sound and the way back on the emulator. This also found the Home page flashing behind the editor for one frame, which was fixed and filmed again.
+- First Now Playing opening after a cold start, optimized builds, code compilation reset, four starts each. Longest app-side frame, median: 103 ms on 0.9.1 and 32 ms on 0.9.9. Later openings: 13 ms on both. An earlier 0.9.9 round, started while the computer was still busy, had a median of 49 ms with one 169 ms frame.
+- Installed the optimized APK over 0.9.1 with a populated library, then opened Now Playing, the editor, Library, Settings and About without a crash. Physical phones and older Android versions were not tested.
+
 ## Sonicove 0.9.1 preview
 
 - All 12 JVM tests passed. Android lint reported 0 errors and 37 warnings, 15 of them notices about newer dependency or plugin versions. Verified the optimized APK as 0.9.1 (22), with ARM64 and x86_64 libraries, an intact ZIP, the same permissions and the same signing certificate as the published 0.9.0.

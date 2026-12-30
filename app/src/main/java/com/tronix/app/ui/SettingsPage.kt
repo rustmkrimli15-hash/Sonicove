@@ -83,8 +83,6 @@ internal fun SettingsPage(
     val tick = rememberTick()
     val menuScroll = rememberScrollState()
     var destination by rememberSaveable { mutableStateOf("") }
-    val revealDock = LocalRevealDock.current
-    LaunchedEffect(destination) { revealDock() }
     androidx.activity.compose.BackHandler(visible && destination.isNotEmpty()) { destination = "" }
     AnimatedContent(destination, transitionSpec = {
         if (!motion) EnterTransition.None togetherWith ExitTransition.None
@@ -136,7 +134,7 @@ internal fun SettingsPage(
                 Triple(Icons.Rounded.LibraryMusic, "Library", "Layout, sorting and stats"),
                 Triple(Icons.Rounded.Download, "Downloads & imports", "History and notifications"),
                 Triple(Icons.Rounded.Storage, "Storage & backup", "Cache, backup and restore"),
-                Triple(Icons.Rounded.Info, "About Sonicove", "Version 0.9.1 · What’s new"),
+                Triple(Icons.Rounded.Info, "About Sonicove", "Version 0.9.9 · What’s new"),
             )
             for (group in sections.chunked(3)) {
                 GlassCard(Modifier.fillMaxWidth()) {
@@ -322,6 +320,12 @@ internal fun SettingsPage(
                                     AppearanceChoices("Artwork corners", CoverStyle.entries, prefs.coverStyle, { it.label }) { choice ->
                                         update(coverStyleKey, choice.name)
                                     }
+                                    val corner by androidx.compose.animation.core.animateDpAsState(
+                                        prefs.coverStyle.playerRadius.dp,
+                                        if (motion) androidx.compose.animation.core.tween(220) else androidx.compose.animation.core.snap(),
+                                        label = "Corner preview")
+                                    ArtworkImage(LocalArtwork.current?.image, corner,
+                                        Modifier.padding(top = 4.dp, bottom = 6.dp).size(96.dp))
                                 }
                             }
                         }
@@ -585,11 +589,12 @@ internal fun SettingsPage(
                 androidx.compose.foundation.Image(
                     androidx.compose.ui.res.painterResource(com.tronix.app.R.drawable.tronix_icon),
                     null, Modifier.size(76.dp).clip(RoundedCornerShape(21.dp)))
-                Text("Sonicove 0.9.1", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("Sonicove 0.9.9", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("Offline sound library", color = Muted, fontSize = 13.sp)
             }
         SectionLabel("What’s new")
         for ((version, notes) in listOf(
+            "0.9.9" to "The navigation bar stays in place while you scroll. Pulling up the mini-player follows your finger all the way, and its cover stays put when you swipe between tracks. Now Playing opens more smoothly, and Artwork corners shows a preview and applies to more covers.",
             "0.9.1" to "One glass style across every screen, simpler imports and an editor that matches the player. Fixes deleted sounds coming back and choosing playlist covers. Backups now keep your settings and covers.",
             "0.9.0" to "Refined Liquid and Frosted Glass, smoother navigation, more fluid artwork and player transitions, and better layouts on smaller screens.",
             "0.8.8" to "Smoother player and tab transitions, refined glass, more room for large text and a queue that follows shuffle.",
@@ -604,7 +609,7 @@ internal fun SettingsPage(
             "0.6.1" to "Tronix became Sonicove with a new wave and sun icon.",
             "0.6.0" to "Animated ambient glow and more ways to customize Home and playback.",
         )) {
-            var expanded by rememberSaveable(version) { mutableStateOf(version == "0.9.1") }
+            var expanded by rememberSaveable(version) { mutableStateOf(version == "0.9.9") }
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
