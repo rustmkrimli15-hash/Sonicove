@@ -106,7 +106,7 @@ internal fun SettingsPage(
                 Triple(Icons.Rounded.LibraryMusic, "Library", "Layout, sorting and stats"),
                 Triple(Icons.Rounded.Download, "Downloads & imports", "History and notifications"),
                 Triple(Icons.Rounded.Storage, "Storage & backup", "Cache, backup and restore"),
-                Triple(Icons.Rounded.Info, "About Sonicove", "Version 0.8.7 · What’s new"),
+                Triple(Icons.Rounded.Info, "About Sonicove", "Version 0.8.8 · What’s new"),
             )
             for (group in sections.chunked(3)) {
                 GlassCard(Modifier.fillMaxWidth()) {
@@ -151,8 +151,9 @@ internal fun SettingsPage(
                 Label("Live preview")
                 AppearanceSample(prefs, accent, visible && motion)
             }
+            val entrance = Modifier.panelEntrance(tab)
             key(tab) {
-                Column(Modifier.reveal(lift = 6), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(entrance, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when (tab) {
                         0 -> {
                             GlassCard(Modifier.fillMaxWidth()) {
@@ -201,14 +202,15 @@ internal fun SettingsPage(
                                         fontWeight = FontWeight.Medium,
                                         modifier = Modifier.padding(bottom = 8.dp),
                                     )
-                                    Row(
+                                    FlowRow(
                                         Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        horizontalArrangement = Arrangement.SpaceEvenly,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         AccentTheme.entries.forEach { theme ->
                                             val active = prefs.accentTheme == theme
                                             Column(
-                                                Modifier.weight(1f)
+                                                Modifier.widthIn(min = 54.dp)
                                                     .clip(RoundedCornerShape(14.dp))
                                                     .clickable { update(accentThemeKey, theme.name) }
                                                     .padding(vertical = 4.dp),
@@ -236,6 +238,7 @@ internal fun SettingsPage(
                                                 Spacer(Modifier.height(4.dp))
                                                 Text(
                                                     theme.label,
+                                                    modifier = Modifier.padding(horizontal = 4.dp),
                                                     fontSize = 11.sp,
                                                     color = if (active) Color.White else Muted,
                                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
@@ -569,11 +572,12 @@ internal fun SettingsPage(
                 androidx.compose.foundation.Image(
                     androidx.compose.ui.res.painterResource(com.tronix.app.R.drawable.tronix_icon),
                     null, Modifier.size(76.dp).clip(RoundedCornerShape(21.dp)))
-                Text("Sonicove 0.8.7", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("Sonicove 0.8.8", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("Offline sound library", color = Muted, fontSize = 13.sp)
             }
         SectionLabel("What’s new")
         for ((version, notes) in listOf(
+            "0.8.8" to "Smoother player and tab transitions, refined glass, more room for large text and a queue that follows shuffle.",
             "0.8.7" to "A smoother opening animation while your library loads.",
             "0.8.6" to "Liquid and Frosted Glass now share playback controls. Navigation moves in one continuous slide. Quick Search checks all sounds, and returning from Import keeps your place and unfinished edits.",
             "0.8.5" to "New player layouts, smoother transitions and clearer glass styles. Search leaves more room for results, the editor shows precise timestamps, and clearing the queue has an Undo action. Home now says Good night.",
@@ -585,7 +589,7 @@ internal fun SettingsPage(
             "0.6.1" to "Tronix became Sonicove with a new wave and sun icon.",
             "0.6.0" to "Animated ambient glow and more ways to customize Home and playback.",
         )) {
-            var expanded by rememberSaveable(version) { mutableStateOf(version == "0.8.7") }
+            var expanded by rememberSaveable(version) { mutableStateOf(version == "0.8.8") }
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

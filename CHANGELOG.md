@@ -1,5 +1,12 @@
 # Changes
 
+## Sonicove 0.8.8 preview
+
+- Refines the launch animation, sliding navigation pill and transitions between the mini-player and Now Playing.
+- Gives Liquid Glass a brighter press reflection and Frosted Glass a softer finish. Keeps the waveform and playhead visible while a track loads.
+- Improves compact layouts, artwork and title spacing, search results, saved imports, and transitions within Appearance and Edit sound.
+- Shows shuffled tracks in playback order and uses that order when moving or saving tracks. An empty queue now offers Browse library and disables Save.
+
 ## Sonicove 0.8.7 preview
 
 - Adds a launch animation and refines the transition into Home.

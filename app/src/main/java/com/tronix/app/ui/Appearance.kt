@@ -213,6 +213,8 @@ internal fun SegmentBar(labels: List<String>, selected: Int, enabled: Boolean = 
     BoxWithConstraints(Modifier.fillMaxWidth().background(Color.White.copy(.055f), RoundedCornerShape(20.dp))
         .padding(3.dp)) {
         val segment = maxWidth / labels.size
+        val textScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+        val compact = segment.value < 58f * textScale
         Box(Modifier.offset { IntOffset((position.value * segment.toPx()).toInt(), 0) }
             .width(segment).height(44.dp).background(accent.copy(.22f), RoundedCornerShape(17.dp)))
         Row(Modifier.selectableGroup()) {
@@ -222,7 +224,7 @@ internal fun SegmentBar(labels: List<String>, selected: Int, enabled: Boolean = 
                     .selectable(active, enabled = enabled, role = Role.Tab) { if (!active) tick(); select(index) },
                     contentAlignment = Alignment.Center) {
                     Text(label, color = if (!enabled) Muted else if (active) accent else Color.White.copy(.75f),
-                        fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        fontSize = if (compact) (segment.value / 5.4f / textScale).sp else 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
         }

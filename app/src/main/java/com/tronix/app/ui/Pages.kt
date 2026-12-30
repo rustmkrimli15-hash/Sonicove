@@ -217,7 +217,7 @@ private fun SmartCover(name: String, modifier: Modifier) {
 @Composable
 internal fun PlaylistHeader(name: String, covers: List<String>, count: Int, smart: Boolean) {
     val accent = MaterialTheme.colorScheme.primary
-    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(24.dp))
+    Box(Modifier.fillMaxWidth().reveal().padding(vertical = 8.dp).clip(RoundedCornerShape(24.dp))
         .background(Brush.linearGradient(listOf(accent.copy(.3f), Panel)))) {
         if (covers.isNotEmpty()) {
             CoverPath(covers.first(), Modifier.matchParentSize().blur(24.dp).alpha(.28f), 0)
@@ -225,8 +225,9 @@ internal fun PlaylistHeader(name: String, covers: List<String>, count: Int, smar
                 listOf(Color.Transparent, Color.Black.copy(.58f)))))
         }
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (smart) SmartCover(name, Modifier.size(82.dp))
-            else if (covers.isNotEmpty()) ArtMosaic(covers, Modifier.size(82.dp).clip(RoundedCornerShape(16.dp)))
+            val artwork = Modifier.size(82.dp).reveal(1, lift = 8)
+            if (smart) SmartCover(name, artwork)
+            else if (covers.isNotEmpty()) ArtMosaic(covers, artwork.clip(RoundedCornerShape(16.dp)))
             else Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, Modifier.size(60.dp), tint = accent)
             Column(Modifier.weight(1f).padding(start = 14.dp)) {
                 Text(name, fontFamily = TronixHeadlineFont, fontSize = 23.sp, lineHeight = 27.sp,
@@ -251,6 +252,7 @@ private fun GradientPlaylistCard(
     title: String,
     subtitle: String,
     colors: List<Color>,
+    modifier: Modifier = Modifier,
     art: List<String> = emptyList(),
     icon: ImageVector,
     onClick: () -> Unit,
@@ -264,7 +266,7 @@ private fun GradientPlaylistCard(
         label = "Playlist card press",
     )
     Box(
-        Modifier.size(width = if (short) 158.dp else 154.dp, height = if (short) 82.dp else 118.dp)
+        modifier.width(if (short) 158.dp else 154.dp).height(if (short) 82.dp else 118.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -389,14 +391,15 @@ internal fun Home(
             ) {
                 item {
                     GradientPlaylistCard(
-                    title = "Liked Sounds", art = remember(likedSounds) {
-                        likedSounds.asSequence().mapNotNull { it.art }.distinct().take(4).toList()
-                    },
-                    subtitle = likedSounds.size.countLabel("track"),
-                    colors = playlistGradients[0],
-                    icon = Icons.Rounded.Favorite,
-                    onClick = { collection("liked") }, short = short,
-                )
+                        modifier = if (playlists.isEmpty()) Modifier.fillParentMaxWidth(.56f) else Modifier,
+                        title = "Liked Sounds", art = remember(likedSounds) {
+                            likedSounds.asSequence().mapNotNull { it.art }.distinct().take(4).toList()
+                        },
+                        subtitle = likedSounds.size.countLabel("track"),
+                        colors = playlistGradients[0],
+                        icon = Icons.Rounded.Favorite,
+                        onClick = { collection("liked") }, short = short,
+                    )
                 }
                 itemsIndexed(playlists.take(5), key = { _, p -> p.id }) { index, p ->
                     GradientPlaylistCard(
@@ -408,7 +411,7 @@ internal fun Home(
                     )
                 }
                 item {
-                    Column(Modifier.width(if (playlists.isEmpty() && !short) 124.dp else 96.dp).height(if (short) 82.dp else 118.dp).clip(RoundedCornerShape(24.dp))
+                    Column((if (playlists.isEmpty()) Modifier.fillParentMaxWidth(.39f) else Modifier.width(96.dp)).height(if (short) 82.dp else 118.dp).clip(RoundedCornerShape(24.dp))
                         .background(Color.White.copy(.055f)).clickable(onClick = add),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         Icon(Icons.Rounded.Add, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
@@ -508,7 +511,8 @@ internal fun Home(
 }
 
 // Fade only scrolling rows. End padding lets every control clear the mask at rest.
-internal fun Modifier.floatingEdge() = graphicsLayer {
+@Composable
+internal fun Modifier.floatingEdge() = if (LocalDockInset.current > 0.dp) this else graphicsLayer {
     compositingStrategy = CompositingStrategy.Offscreen
 }.drawWithCache {
     val fade = Brush.verticalGradient(listOf(Color.Black, Color.Transparent),
@@ -598,7 +602,10 @@ internal fun LibraryPage(
                 Title("Library")
                 if (filter != "All") {
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { filter = "All" }) { Text("Clear filter") }
+                    TextButton(onClick = { filter = "All" },
+                        modifier = Modifier.background(MaterialTheme.colorScheme.primary.copy(.13f), CircleShape)) {
+                        Text("Clear filter")
+                    }
                 }
             }
             Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(18.dp))
@@ -633,12 +640,22 @@ internal fun LibraryPage(
             }
         }
         if (list.isEmpty())
-            item {
-                Text(
-                    if (sounds.isEmpty()) "Import your first sound." else if (searching) "No matching sounds. Try a different title or artist." else "No matching sounds. Try another filter.",
-                    color = Muted,
-                    modifier = Modifier.padding(top = 12.dp),
-                )
+            item(key = "empty-results") {
+                Column(Modifier.fillMaxWidth().reveal().padding(vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(if (searching) Icons.Rounded.Search else Icons.AutoMirrored.Rounded.QueueMusic,
+                        null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                        when {
+                            sounds.isEmpty() -> "Import your first sound."
+                            searching -> "No matching sounds. Try a different title or artist."
+                            else -> "No matching sounds. Try another filter."
+                        },
+                        color = Muted,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
             }
         if (selecting && !searching) {
             item {
@@ -687,7 +704,7 @@ internal fun LibraryPage(
             }
         } else if (!grid || searching)
             items(list, key = { it.id }) { s ->
-                Box(if (LocalMotion.current) Modifier.animateItem() else Modifier) {
+                Box(if (LocalMotion.current) Modifier.animateItem(fadeInSpec = androidx.compose.animation.core.tween(210), fadeOutSpec = androidx.compose.animation.core.tween(95)) else Modifier) {
                     SoundRow(
                         s, { play(s, list) }, { more(s) }, density,
                         current = s.id == currentId,
@@ -707,26 +724,21 @@ internal fun LibraryPage(
                             highlighted = s.id == currentId,
                         ) {
                             Column(Modifier.padding(8.dp)) {
-                                Cover(
-                                    s,
-                                    Modifier.fillMaxWidth().aspectRatio(1f),
-                                    radius = prefs.coverStyle.rowRadius,
-                                )
-                                Row(
-                                    Modifier.padding(top = 6.dp, start = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        s.title,
-                                        Modifier.weight(1f),
-                                        maxLines = 1,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (LocalPlayingId.current == s.id) PlayingBars(MaterialTheme.colorScheme.primary)
-                                    Action(Icons.Rounded.MoreVert, "Sound actions") { more(s) }
+                                Box {
+                                    Cover(s, Modifier.fillMaxWidth().aspectRatio(1f), radius = prefs.coverStyle.rowRadius)
+                                    Box(Modifier.align(Alignment.TopEnd).padding(4.dp)
+                                        .background(Color.Black.copy(.52f), CircleShape)) {
+                                        Action(Icons.Rounded.MoreVert, "Sound actions") { more(s) }
+                                    }
+                                    if (LocalPlayingId.current == s.id) {
+                                        Box(Modifier.align(Alignment.BottomStart).padding(6.dp)
+                                            .background(Panel, CircleShape).padding(5.dp)) {
+                                            PlayingBars(MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
                                 }
+                                Text(s.title, Modifier.padding(start = 4.dp, top = 7.dp), maxLines = 2,
+                                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, overflow = TextOverflow.Ellipsis)
                                 Text(s.artist.ifBlank { s.source }, Modifier.padding(start = 4.dp, bottom = 4.dp),
                                     color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -761,17 +773,26 @@ fun ImportPage(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            if (!typing) {
-                Title("Import sounds")
-                OutlinedButton(onClick = pick, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                    shape = RoundedCornerShape(18.dp)) {
-                    Icon(Icons.Rounded.FolderOpen, null)
-                    Spacer(Modifier.width(10.dp))
-                    Text("Choose files")
+            val motion = LocalMotion.current
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !typing,
+                enter = if (motion) androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn()
+                    else androidx.compose.animation.EnterTransition.None,
+                exit = if (motion) androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()
+                    else androidx.compose.animation.ExitTransition.None,
+            ) {
+                Column {
+                    Title("Import sounds")
+                    OutlinedButton(onClick = pick, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        shape = RoundedCornerShape(18.dp)) {
+                        Icon(Icons.Rounded.FolderOpen, null)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Choose files")
+                    }
+                    Text("Audio or video from this device", color = Muted, fontSize = 13.sp,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 18.dp))
+                    Label("TikTok video")
                 }
-                Text("Audio or video from this device", color = Muted, fontSize = 13.sp,
-                    modifier = Modifier.padding(top = 6.dp, bottom = 18.dp))
-                Label("TikTok video")
             }
         }
         item {
@@ -814,21 +835,16 @@ fun ImportPage(
                 Column(Modifier.padding(14.dp)) {
                     if (h.status == "Completed" && savedSound != null) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Rounded.CheckCircle,
-                                contentDescription = "Saved",
-                                tint = Color(0xFF8FE3B0),
-                                modifier = Modifier.size(26.dp),
-                            )
-                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                                Text("Saved", fontWeight = FontWeight.Bold, color = Color(0xFF8FE3B0))
-                                Text(
-                                    "${savedSound.title} · ${savedSound.artist.ifBlank { savedSound.source }}",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            Cover(savedSound, Modifier.size(46.dp))
+                            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                Text(savedSound.title, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                Text("Saved · ${savedSound.artist.ifBlank { savedSound.source }}",
+                                    fontSize = 13.sp, color = Color(0xFF8FE3B0), maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
                             }
+                            Action(Icons.Rounded.PlayArrow, "Play sound") { open(savedSound.id) }
+                            Action(Icons.Rounded.MoreVert, "Sound menu") { showActions(savedSound) }
                         }
                     } else {
                         Text(
@@ -890,7 +906,7 @@ fun ImportPage(
                         if (h.status in listOf("Failed", "Interrupted", "Cancelled"))
                             if (h.input.startsWith("content:")) TextButton(onClick = pick) { Text("Choose again") }
                             else TextButton(onClick = { enqueue(h.input) }) { Text("Retry") }
-                        h.soundId?.let { id ->
+                        if (h.status != "Completed" || savedSound == null) h.soundId?.let { id ->
                             TextButton(onClick = { open(id) }) { Text("Play sound") }
                             savedSound?.let { sound ->
                                 TextButton(onClick = { showActions(sound) }) { Text("Sound menu") }
@@ -920,7 +936,7 @@ internal fun PlayerPage(
     compact: Boolean,
     artColumn: Dp,
     artTop: Dp,
-    reveal: Float,
+    reveal: State<Float>,
     motion: Boolean,
     active: Boolean,
     prefs: TronixPrefs,
@@ -1075,8 +1091,8 @@ internal fun PlayerPage(
             Spacer(Modifier.height(if (wide) 0.dp else if (compact) 12.dp else 18.dp))
             TrackTransition(sound, swipeOffset, direction, Modifier.fillMaxWidth()
                 .graphicsLayer {
-                    translationY = 9.dp.toPx() * (1f - reveal)
-                    scaleX = .84f + .16f * reveal
+                    translationY = 9.dp.toPx() * (1f - reveal.value)
+                    scaleX = .84f + .16f * reveal.value
                     scaleY = scaleX
                 }.clickable(enabled = active, onClickLabel = "Track details") { details = true },
                 motion, showSource = true) { (title, artist) ->
@@ -1100,10 +1116,9 @@ internal fun PlayerPage(
                 try { value = Studio.waveform(app, sound) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
             }
             Box(contentAlignment = Alignment.Center) {
-            peaks?.let { samples ->
-                PlaybackWave(samples, shown / end, accent, active && motion && playing && scrub == null,
+            val placeholder = remember { floatArrayOf(0f) }
+            PlaybackWave(peaks ?: placeholder, shown / end, accent, active && motion && playing && scrub == null,
                     prefs.ambientGlow && !prefs.amoled, scrub != null)
-            }
             Slider(
                 shown,
                 { scrub = it },
@@ -1112,9 +1127,9 @@ internal fun PlayerPage(
                 valueRange = 0f..end,
                 interactionSource = sliderInteraction,
                 colors = SliderDefaults.colors(
-                    thumbColor = if (peaks == null) Color.White else Color.Transparent,
-                    activeTrackColor = if (peaks == null) Color.White else Color.Transparent,
-                    inactiveTrackColor = if (peaks == null) Color.White.copy(alpha = .18f) else Color.Transparent,
+                    thumbColor = Color.Transparent,
+                    activeTrackColor = Color.Transparent,
+                    inactiveTrackColor = Color.Transparent,
                 ),
                 onValueChangeFinished = {
                     scrub?.let {
@@ -1166,8 +1181,8 @@ internal fun PlayerPage(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth().graphicsLayer {
-                    translationY = 32.dp.toPx() * (1f - reveal)
-                    alpha = (reveal * 1.5f).coerceAtMost(1f)
+                    translationY = 32.dp.toPx() * (1f - reveal.value)
+                    alpha = (reveal.value * 1.5f).coerceAtMost(1f)
                 },
             ) {
                 val shuffleInteraction = remember { MutableInteractionSource() }

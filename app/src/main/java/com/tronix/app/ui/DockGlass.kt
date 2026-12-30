@@ -9,6 +9,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -79,12 +80,18 @@ internal fun Modifier.dockBackdrop(
         val strip = IntSize(kotlin.math.ceil(size.width * sample).toInt().coerceAtLeast(1),
             kotlin.math.ceil((size.height - top) * sample).toInt().coerceAtLeast(1))
         glass.renderEffect = effect
+        // Keep the transformed reference to the live page until the mask/strip changes.
+        // Child invalidations still update the referenced display list.
+        var linked = false
         onDrawWithContent {
             page.record { this@onDrawWithContent.drawContent() }
-            glass.record(size = strip) {
-                scale(sample, pivot = Offset.Zero) {
-                    translate(top = -top.toFloat()) { drawLayer(page) }
+            if (!linked) {
+                glass.record(size = strip) {
+                    scale(sample, pivot = Offset.Zero) {
+                        translate(top = -top.toFloat()) { drawLayer(page) }
+                    }
                 }
+                linked = true
             }
             clipPath(masks, ClipOp.Difference) {
                 drawLayer(page)
@@ -96,7 +103,7 @@ internal fun Modifier.dockBackdrop(
                 }
             }
         }
-    }
+    }.graphicsLayer()
 }
 
 // Follow deliberate vertical scrolling without consuming it or reacting to flings,

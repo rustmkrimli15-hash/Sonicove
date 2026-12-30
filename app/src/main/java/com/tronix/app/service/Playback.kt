@@ -115,6 +115,10 @@ class Playback : MediaSessionService() {
                         val commands =
                             base.availableSessionCommands
                                 .buildUpon()
+                                .apply {
+                                    if (controller.packageName == packageName)
+                                        add(SessionCommand(COMMAND_SET_SHUFFLE_ORDER, Bundle.EMPTY))
+                                }
                                 .add(SessionCommand(COMMAND_SET_LOOP, Bundle.EMPTY))
                                 .add(SessionCommand(COMMAND_SET_SKIP_SILENCE, Bundle.EMPTY))
                                 .add(SessionCommand(COMMAND_SET_RESUME_POSITION, Bundle.EMPTY))
@@ -132,6 +136,18 @@ class Playback : MediaSessionService() {
                         args: Bundle,
                     ): ListenableFuture<SessionResult> {
                         when (customCommand.customAction) {
+                            COMMAND_SET_SHUFFLE_ORDER -> {
+                                // ExoPlayer randomizes inserted items, including those restored by Undo.
+                                // Accept only a complete permutation of the current timeline.
+                                val order = args.getIntArray("order")
+                                if (!player.shuffleModeEnabled || order == null || order.size != player.mediaItemCount ||
+                                    order.any { it !in order.indices } || order.toSet().size != order.size) {
+                                    return Futures.immediateFuture(SessionResult(androidx.media3.session.SessionError.ERROR_BAD_VALUE))
+                                }
+                                player.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(
+                                    order, kotlin.random.Random.nextLong()))
+                                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                            }
                             COMMAND_SET_LOOP -> {
                                 applyLoopSetting(args.getInt(ARG_LOOP_COUNT, 0), args.getString(ARG_LOOP_MEDIA_ID))
                                 return Futures.immediateFuture(
@@ -323,6 +339,7 @@ class Playback : MediaSessionService() {
     }
 
     companion object {
+        const val COMMAND_SET_SHUFFLE_ORDER = "com.tronix.app.SET_SHUFFLE_ORDER"
         const val COMMAND_SET_LOOP = "com.tronix.app.SET_LOOP"
         const val COMMAND_SET_SKIP_SILENCE = "com.tronix.app.SET_SKIP_SILENCE"
         const val COMMAND_SET_RESUME_POSITION = "com.tronix.app.SET_RESUME_POSITION"

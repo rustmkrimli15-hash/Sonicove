@@ -11,10 +11,20 @@ android {
         applicationId = "com.tronix.app"
         minSdk = 28
         targetSdk = 37
-        versionCode = 19
-        versionName = "0.8.7"
+        versionCode = 20
+        versionName = "0.8.8"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Only local preview builds use the same certificate as earlier installed previews.
+            if (providers.gradleProperty("sonicovePreview").isPresent) {
+                signingConfig = signingConfigs.getByName("debug")
+            }
+        }
     }
     buildFeatures { compose = true }
     compileOptions {

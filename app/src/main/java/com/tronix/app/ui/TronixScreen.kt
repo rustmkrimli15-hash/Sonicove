@@ -45,6 +45,7 @@ import com.tronix.app.Tronix
 import com.tronix.app.data.*
 import com.tronix.app.service.Playback
 import com.tronix.app.service.item
+import com.tronix.app.service.queueOrder
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -170,9 +171,10 @@ fun TronixScreen(
     }
     val artwork = rememberPlayerArtwork(current)
     val motion = !reduced && (scope.coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) > 0f
-    val accent by androidx.compose.animation.animateColorAsState(
-        if (dynamic) artwork?.tint ?: prefs.accentTheme.color else prefs.accentTheme.color,
-        if (motion) androidx.compose.animation.core.tween(570) else androidx.compose.animation.core.snap(),
+    val themeAccent = if (dynamic) artwork?.tint ?: prefs.accentTheme.color else prefs.accentTheme.color
+    val animatedAccent = androidx.compose.animation.animateColorAsState(
+        themeAccent,
+        if (motion) androidx.compose.animation.core.tween(390) else androidx.compose.animation.core.snap(),
         label = "Artwork accent",
     )
     val playing = remember(revision, player) { player != null && !Util.shouldShowPlayButton(player) }
@@ -377,13 +379,13 @@ fun TronixScreen(
         pendingDelete = ""
     }
     val bg = if (black) Color.Black else Obsidian
-    val companion by androidx.compose.animation.animateColorAsState(
+    val companion = androidx.compose.animation.animateColorAsState(
         if (dynamic) artwork?.companion ?: Color(0xFF82DADA) else prefs.accentTheme.color,
-        if (motion) tween(570) else androidx.compose.animation.core.snap(), label = "Secondary artwork color",
+        if (motion) tween(390) else androidx.compose.animation.core.snap(), label = "Secondary artwork color",
     )
-    val detail by androidx.compose.animation.animateColorAsState(
+    val detail = androidx.compose.animation.animateColorAsState(
         if (dynamic) artwork?.detail ?: Color(0xFFEE98C2) else prefs.accentTheme.color,
-        if (motion) tween(570) else androidx.compose.animation.core.snap(), label = "Artwork detail",
+        if (motion) tween(390) else androidx.compose.animation.core.snap(), label = "Artwork detail",
     )
     var glassPreview by remember(prefs.transparency, page) { mutableStateOf<Float?>(null) }
     CompositionLocalProvider(
@@ -404,7 +406,7 @@ fun TronixScreen(
         ) },
         colorScheme =
             darkColorScheme(
-                primary = accent,
+                primary = themeAccent,
                 onPrimary = prefs.accentTheme.onColor,
                 surface = Panel,
                 background = bg,
@@ -418,6 +420,7 @@ fun TronixScreen(
             contentColor = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.fillMaxSize(),
         ) {
+            val accent = animatedAccent.value
             val route = if (page == "Player") routes[routes.lastIndex - 1] else routes.last()
             val basePage = route.substringBefore(':')
             val tabStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
@@ -510,11 +513,17 @@ fun TronixScreen(
                     modifier = Modifier.weight(1f),
                     transitionSpec = {
                         if (motion) {
+                            val from = tabIndex(initialState)
+                            val to = tabIndex(targetState)
+                            val tabs = from >= 0 && to >= 0
+                            val direction = if (if (tabs) to > from else to < 0) 1 else -1
                             val fromPlayer = targetState.startsWith("Editor:") || targetState == "Queue"
-                            (fadeIn(tween(200, delayMillis = if (fromPlayer) 0 else 12)) +
-                                androidx.compose.animation.slideInVertically(tween(250)) { it / 36 })
-                                .togetherWith(if (fromPlayer) ExitTransition.None
-                                    else fadeOut(tween(160, easing = FastOutSlowInEasing)))
+                            val gap = if (fromPlayer) 0 else 98
+                            (fadeIn(tween(184, delayMillis = gap)) +
+                                androidx.compose.animation.slideInHorizontally(tween(282)) {
+                                    direction * it / if (tabs) 12 else 6
+                                }).togetherWith(if (fromPlayer) ExitTransition.None else
+                                fadeOut(tween(95, easing = FastOutSlowInEasing)))
                         } else {
                             EnterTransition.None togetherWith ExitTransition.None
                         }
@@ -552,20 +561,29 @@ fun TronixScreen(
                             sounds.find { it.id == activeRoute.substringAfter(':') }?.let { EditorPage(app, it, player, page == "Editor") }
                         "Queue" ->
                             Column(Modifier.padding(horizontal = 20.dp)) {
+                                fun MediaController.applyShuffle(order: List<Int>?) {
+                                    if (order != null && shuffleModeEnabled) sendCustomCommand(
+                                        SessionCommand(Playback.COMMAND_SET_SHUFFLE_ORDER, Bundle.EMPTY),
+                                        bundleOf("order" to order.toIntArray())
+                                    )
+                                }
                                 Row(
                                     Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Box(Modifier.weight(1f)) { Title("Queue") }
-                                    TextButton(onClick = {
+                                    TextButton(enabled = (player?.mediaItemCount ?: 0) > 0, onClick = {
                                         selection = null
-                                        batchIds = (0 until (player?.mediaItemCount ?: 0)).map { player!!.getMediaItemAt(it).mediaId }
+                                        val controller = player ?: return@TextButton
+                                        batchIds = controller.queueOrder().map { controller.getMediaItemAt(it).mediaId }
+                                        if (batchIds.isEmpty()) return@TextButton
                                         dialog = "Add to playlist"
                                     }) { Text("Save") }
                                     TextButton(enabled = (player?.mediaItemCount ?: 0) > 0, onClick = {
                                         val controller = player ?: return@TextButton
                                         val items = List(controller.mediaItemCount) { controller.getMediaItemAt(it) }
                                         if (items.isEmpty()) return@TextButton
+                                        val shuffled = if (controller.shuffleModeEnabled) controller.queueOrder() else null
                                         val index = controller.currentMediaItemIndex.coerceIn(items.indices)
                                         val position = controller.currentPosition.coerceAtLeast(0L)
                                         val resume = controller.playWhenReady
@@ -576,6 +594,7 @@ fun TronixScreen(
                                             if (result == SnackbarResult.ActionPerformed && controller.isConnected &&
                                                 controller.mediaItemCount == 0) {
                                                 controller.setMediaItems(items, index, position)
+                                                controller.applyShuffle(shuffled)
                                                 controller.prepare()
                                                 controller.playWhenReady = resume
                                             }
@@ -584,31 +603,36 @@ fun TronixScreen(
                                         Text("Clear All", color = Muted)
                                     }
                                 }
-                                val queue =
-                                    remember(player, revision) {
-                                        (0 until (player?.mediaItemCount ?: 0)).map {
-                                            player!!.getMediaItemAt(it)
-                                        }
-                                    }
-                                val currentIndex = player?.currentMediaItemIndex ?: -1
+                                val windows = remember(player, revision) { player?.queueOrder().orEmpty() }
+                                val queue = remember(player, revision) {
+                                    windows.map { player!!.getMediaItemAt(it) }
+                                }
+                                val currentIndex = windows.indexOf(player?.currentMediaItemIndex ?: -1)
+                                val nextIndex = windows.indexOf(player?.nextMediaItemIndex ?: -1)
+                                fun moveSlot(from: Int, to: Int) {
+                                    val controller = player ?: return
+                                    if (from !in windows.indices || to !in windows.indices || controller.queueOrder() != windows) return
+                                    if (controller.shuffleModeEnabled) {
+                                        controller.applyShuffle(windows.toMutableList().apply { add(to, removeAt(from)) })
+                                    } else controller.moveMediaItem(from, to)
+                                }
                                 if (queue.isEmpty()) {
                                     GlassCard(Modifier.fillMaxWidth(), radius = 22.dp) {
-                                        Text(
-                                            "Your queue is empty. Tap any sound to start listening.",
-                                            color = Muted,
-                                            modifier = Modifier.padding(18.dp),
-                                        )
+                                        Column(Modifier.padding(18.dp)) {
+                                            Text("Your queue is empty.", color = Muted)
+                                            TextButton(onClick = { show("Library") }) { Text("Browse library") }
+                                        }
                                     }
                                 } else {
-                                    ReorderableQueue(queue, { from, to -> player?.moveMediaItem(from, to) }) { i, m, grip ->
+                                    ReorderableQueue(queue, ::moveSlot) { i, m, grip ->
                                         if (i == currentIndex) Label("Now playing")
-                                        if (i == currentIndex + 1) Label("Up next")
-                                        if (i == 0 && currentIndex > 0) Label("Played")
+                                        else if (i == nextIndex) Label("Up next")
+                                        else if (i == 0 && currentIndex > 0) Label("Played")
                                         val isActive = i == currentIndex
                                         val matching = sounds.find { it.id == m.mediaId }
                                         GlassCard(
                                             modifier = Modifier.fillMaxWidth().clickable {
-                                                player?.seekToDefaultPosition(i)
+                                                player?.seekToDefaultPosition(windows[i])
                                                 player?.play()
                                             },
                                             radius = 20.dp,
@@ -669,12 +693,20 @@ fun TronixScreen(
                                                     }
                                                 } else {
                                                     QueueActions(i, queue.lastIndex, { to ->
-                                                        player?.moveMediaItem(i, to)
+                                                        moveSlot(i, to)
                                                     }) {
-                                                        player?.removeMediaItem(i)
+                                                        val controller = player ?: return@QueueActions
+                                                        val removedWindow = windows[i]
+                                                        val shuffled = windows.takeIf { controller.shuffleModeEnabled }
+                                                        controller.removeMediaItem(removedWindow)
                                                         scope.launch {
-                                                            if (snackbar.showSnackbar("Removed from queue", "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed && player != null && matching != null)
-                                                                player.addMediaItem(i.coerceAtMost(player.mediaItemCount), matching.item(app))
+                                                            val undo = snackbar.showSnackbar("Removed from queue", "Undo",
+                                                                duration = SnackbarDuration.Short)
+                                                            if (undo == SnackbarResult.ActionPerformed && controller.isConnected &&
+                                                                matching != null) {
+                                                                controller.addMediaItem(removedWindow.coerceAtMost(controller.mediaItemCount), m)
+                                                                controller.applyShuffle(shuffled)
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -720,7 +752,10 @@ fun TronixScreen(
                                     members
                                         .filter { it.playlist == collection }
                                         .mapNotNull { m -> sounds.find { it.id == m.sound } }
+                            val playlistList = rememberLazyListState()
+                            val detailList = androidx.compose.runtime.key(collection) { rememberLazyListState() }
                             LazyColumn(
+                                state = if (collection.isEmpty()) playlistList else detailList,
                                 modifier = Modifier.floatingEdge(),
                                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp + LocalDockInset.current)
                             ) {

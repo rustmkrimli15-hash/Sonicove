@@ -1,5 +1,12 @@
 # Acceptance tests
 
+## Sonicove 0.8.8 preview
+
+- All 8 JVM tests passed. Android lint finished with 0 errors and 22 warnings. The optimized preview is 0.8.8 (20), with ARM64 and x86_64 libraries. Verified ZIP integrity and a certificate match with 0.8.7.
+- All 18 Android 15 x86_64 debug instrumentation checks passed across runs. Selection, search and replay passed on the initial UI build. The gesture and editor transport checks passed on retry. The initial emulator session closed during testing. In the long-title and queue check the 45-second fixture ended before reorder, changing the active row. With a longer test fixture the check passed, including reorder, disabled Save, Undo, shuffle order and moving a shuffled track. All 10 foundation checks and both repeat checks passed together on the final app code. These include local soundtrack preservation and native extractor startup. No live TikTok import was attempted.
+- Installed the initial debug preview over 0.8.7. Installed the optimized APK over the final 0.8.8 debug build and verified a cold start with a populated library, local playback, expansion and collapse, Library list and grid, and Settings. Checked Appearance at 320 × 640 with 130% text, and compared Liquid and Frosted Glass on the debug build.
+- On the emulator, the optimized build recorded 164 janky frames out of 423 during a mixed playback, player and Library sample. The debug scrolling sample also took longer than the earlier 0.8.7 run. Host load and timing differed between runs, so these results do not establish a speed improvement. Physical devices, including the S25 Ultra, and older Android versions remain untested.
+
 ## Sonicove 0.8.7 startup
 
 After the animation optimizations, verified both glass styles visually on Android 15. Mini-player replay, selection, scrolling and queue checks passed. The interrupted expansion drag timed out once and passed on an isolated retry. No S25 Ultra frame timing was measured.

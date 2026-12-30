@@ -141,8 +141,8 @@ internal fun ArtworkImage(image: ImageBitmap?, radius: Dp, modifier: Modifier = 
         AnimatedContent(
             targetState = image,
             transitionSpec = {
-                if (motion) (fadeIn(tween(300)) + scaleIn(tween(430), initialScale = 1.08f) +
-                    slideInHorizontally(tween(350)) { direction * it / 10 })
+                if (motion) (fadeIn(tween(280, 36)) + scaleIn(tween(385), initialScale = 1.08f) +
+                    slideInHorizontally(tween(330)) { direction * it / 10 })
                     .togetherWith(fadeOut(tween(230)) + scaleOut(tween(320), targetScale = .96f) +
                         slideOutHorizontally(tween(260)) { -direction * it / 12 })
                 else EnterTransition.None togetherWith ExitTransition.None

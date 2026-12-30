@@ -32,6 +32,7 @@ import com.tronix.app.data.Sound
 import com.tronix.app.media.Audio
 import com.tronix.app.service.Playback
 import com.tronix.app.service.item
+import com.tronix.app.service.queueOrder
 import com.tronix.app.ui.densityKey
 import com.tronix.app.ui.glassKey
 import com.tronix.app.ui.glassStyleKey
@@ -60,7 +61,7 @@ class PlayerChromeTest {
     @Test
     fun playerGesturesKeepTheSessionAndEditorBackRestoresIt() = runBlocking {
         val sounds = listOf(
-            fixture("Bright cover", Color.rgb(255, 232, 185)),
+            fixture("Bright cover", Color.rgb(255, 232, 185), seconds = 180),
             fixture("Dark cover", Color.rgb(22, 18, 60)),
             fixture("Missing cover", null),
         )
@@ -601,7 +602,9 @@ class PlayerChromeTest {
     fun libraryClearsPlayerAndLongTrackKeepsControls() = runBlocking {
         val sounds = (1..10).map { i ->
             fixture(if (i == 10) "A very long title to check the two line player layout and mini-player"
-                else "Library row $i", Color.HSVToColor(floatArrayOf(i * 31f, .78f, .86f)))
+                else "Library row $i", Color.HSVToColor(floatArrayOf(i * 31f, .78f, .86f)),
+                // Keep the active row stable through a slow emulator's entire navigation sequence.
+                seconds = if (i == 10) 180 else 45)
         }
         val activity = inst.startActivitySync(
             Intent(app, MainActivity::class.java)
@@ -707,6 +710,10 @@ class PlayerChromeTest {
             val position = onMain { player.currentPosition }
             clickAction("Clear All")
             await("queue cleared") { onMain { player.mediaItemCount == 0 } }
+            node("Browse library")
+            await("Save is disabled on an empty queue") {
+                generateSequence(accessibilityNode("Save")) { it.parent }.take(3).any { !it.isEnabled }
+            }
             clickAction("Undo")
             await("Undo restores queue order, paused position and track") {
                 onMain {
@@ -715,6 +722,27 @@ class PlayerChromeTest {
                         saved == List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
                 }
             }
+            val order = onMain {
+                player.shuffleModeEnabled = true
+                player.queueOrder().also { player.seekToDefaultPosition(it.first()) }
+            }
+            await("Shuffle next matches the displayed order") {
+                onMain { player.nextMediaItemIndex == order[1] }
+            }
+            node("UP NEXT")
+            onMain {
+                player.sendCustomCommand(
+                    androidx.media3.session.SessionCommand(Playback.COMMAND_SET_SHUFFLE_ORDER, Bundle.EMPTY),
+                    Bundle().apply {
+                        putIntArray("order", order.toMutableList().apply { add(1, removeAt(2)) }.toIntArray())
+                    },
+                )
+            }.get(5, TimeUnit.SECONDS)
+            await("Moving a shuffled row changes next and preserves the current item") {
+                onMain { player.currentMediaItemIndex == order.first() &&
+                    player.nextMediaItemIndex == order[2] && player.queueOrder()[2] == order[1] }
+            }
+            onMain { player.shuffleModeEnabled = false }
         } finally {
             onMain {
                 player.clearMediaItems()

@@ -22,10 +22,10 @@ import kotlin.math.*
 
 internal val LocalAppearance = compositionLocalOf { TronixPrefs() }
 internal val LocalArtwork = compositionLocalOf<PlayerArtwork?> { null }
-internal val LocalDetailColor = compositionLocalOf { Color(0xFFEE98C2) }
+internal val LocalDetailColor = compositionLocalOf<State<Color>> { mutableStateOf(Color(0xFFEE98C2)) }
 internal val LocalMotion = compositionLocalOf { true }
 internal val LocalPlayingId = compositionLocalOf<String?> { null }
-internal val LocalCompanionColor = compositionLocalOf { Color(0xFF88DCEB) }
+internal val LocalCompanionColor = compositionLocalOf<State<Color>> { mutableStateOf(Color(0xFF88DCEB)) }
 
 @Composable
 internal fun rememberTick(): () -> Unit {
@@ -66,9 +66,9 @@ internal fun AmbientLight(
     animate: Boolean,
     period: Int,
     playing: Boolean,
-    companion: Color = LocalCompanionColor.current,
+    companion: Color = LocalCompanionColor.current.value,
 ) {
-    val detail = LocalDetailColor.current
+    val detail = LocalDetailColor.current.value
     val orbit = remember { mutableFloatStateOf(0f) }
     if (animate) LaunchedEffect(playing, period) {
         var last = withFrameNanos { it }
@@ -129,7 +129,7 @@ internal fun PlayingBars(color: Color, motion: Boolean = LocalMotion.current) {
 internal fun PlaybackWave(
     samples: FloatArray, position: Float, accent: Color, moving: Boolean, glowing: Boolean, scrubbing: Boolean,
 ) {
-    val companion = LocalCompanionColor.current
+    val companion = LocalCompanionColor.current.value
     val smooth = animateFloatAsState(position, if (moving) tween(150, easing = LinearEasing) else snap(),
         label = "Waveform playback position")
     val motion = LocalMotion.current
@@ -144,7 +144,7 @@ internal fun PlaybackWave(
             val end = ((i + 1) * samples.size / count).coerceAtLeast(from + 1)
             var peak = 0f
             for (j in from until end) peak = max(peak, samples[j])
-            size.height * .5f * sqrt(peak.coerceIn(.08f, 1f))
+            if (samples.size == 1) 2.dp.toPx() else size.height * .5f * sqrt(peak.coerceIn(.08f, 1f))
         }
         val played = Array(count) { lerp(companion, accent, it.toFloat() / count) }
         onDrawBehind {
@@ -154,8 +154,8 @@ internal fun PlaybackWave(
             for (i in 0 until count) {
                 val x = (i + .5f) * size.width / count
                 val proximity = (1f - abs(x - head) / 16.dp.toPx()).coerceAtLeast(0f)
-                val h = heights[i] *
-                    (.85f + .14f * proximity) * entrance.value
+                val base = 2.dp.toPx()
+                val h = base + (heights[i] * (.85f + .14f * proximity) - base) * entrance.value
                 val tint = if (x <= head) played[i] else Color.White.copy(.40f)
                 drawLine(lerp(tint, Color.White, proximity * .45f),
                     Offset(x, center.y - h), Offset(x, center.y + h), 2.1.dp.toPx(), StrokeCap.Round)
@@ -168,4 +168,21 @@ internal fun PlaybackWave(
             }
         }
     })
+}
+
+// Keep the selected controls live while the content settles behind the tab indicator.
+@Composable
+internal fun Modifier.panelEntrance(index: Int): Modifier {
+    if (!LocalMotion.current) return this
+    val previous = remember { mutableIntStateOf(index) }
+    val distance = remember(index) { (index - previous.intValue).coerceIn(-1, 1) }
+    val progress = remember(index) { Animatable(0f) }
+    LaunchedEffect(index) {
+        previous.intValue = index
+        progress.animateTo(1f, tween(270, easing = FastOutSlowInEasing))
+    }
+    return graphicsLayer {
+        translationX = distance * 24.dp.toPx() * (1f - progress.value)
+        alpha = .30f + .70f * progress.value
+    }
 }

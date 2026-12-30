@@ -29,10 +29,14 @@ internal fun LaunchIntro(ready: Boolean, reduced: Boolean, finish: () -> Unit) {
     val fade = remember { Animatable(1f) }
     LaunchedEffect(reduced) {
         // Keep the initial empty library and default theme behind the launch surface.
-        withTimeoutOrNull(1200) { snapshotFlow { loaded }.first { it } }
+        // Overlap the lift with library loading. A slow query can extend the hold, never the lift.
+        if (reduced || !ValueAnimator.areAnimatorsEnabled()) {
+            withTimeoutOrNull(900) { snapshotFlow { loaded }.first { it } }
+        }
         if (!reduced && ValueAnimator.areAnimatorsEnabled()) {
             rise.animateTo(1f, tween(510, easing = FastOutSlowInEasing))
-            fade.animateTo(0f, tween(310, delayMillis = 140, easing = FastOutSlowInEasing))
+            withTimeoutOrNull(500) { snapshotFlow { loaded }.first { it } }
+            fade.animateTo(0f, tween(290, delayMillis = 105, easing = FastOutSlowInEasing))
         }
         finish()
     }

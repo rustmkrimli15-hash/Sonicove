@@ -357,9 +357,9 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
     val density = androidx.compose.ui.platform.LocalDensity.current
     val keyboard = WindowInsets.ime.getBottom(density) > 0
     val height = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height
-    val trimHeight = if (density.fontScale >= 1.2f || height < with(density) { 730.dp.roundToPx() }) 86.dp else 112.dp
+    val trimHeight = if (density.fontScale >= 1.2f || height < with(density) { 730.dp.roundToPx() }) 86.dp else if (height >= with(density) { 790.dp.roundToPx() }) 158.dp else 116.dp
     val waveformHeight by animateDpAsState(if (tab == 0) trimHeight else 46.dp,
-        if (motion) tween(210) else snap(), label = "Editor waveform")
+        if (motion) spring(.92f, 515f) else snap(), label = "Editor waveform")
     Column(Modifier.fillMaxSize()) {
         if (!keyboard) {
             // Compact header anchored above the scrollable controls.
@@ -558,8 +558,9 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                     }
                 }
             }
+            val entrance = Modifier.panelEntrance(tab)
             key(tab) {
-                Column(Modifier.weight(1f).reveal(lift = 6).verticalScroll(rememberScrollState()),
+                Column(Modifier.weight(1f).then(entrance).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (tab == 0) {
                         if (sound.duration > 1 && (peaks == null || height < with(density) { 540.dp.roundToPx() })) {

@@ -23,7 +23,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.media3.common.MediaItem
-import kotlinx.coroutines.delay
+import androidx.compose.animation.core.*
 
 /** Preview a move using actual row positions, including section headers and scaled text.
  * Original indices distinguish repeated sounds. Commit only on release. */
@@ -37,13 +37,21 @@ internal fun ReorderableQueue(
     val motion = LocalMotion.current
     val tick = rememberTick()
     val edge = with(LocalDensity.current) { 42.dp.toPx() }
+    val keys = remember(queue) {
+        val seen = mutableMapOf<String, Int>()
+        queue.map { item ->
+            val occurrence = seen.getOrDefault(item.mediaId, 0)
+            seen[item.mediaId] = occurrence + 1
+            "${item.mediaId}:$occurrence"
+        }
+    }
     val order = remember(queue) { queue.indices.toList().toMutableStateList() }
     var lifted by remember(queue) { mutableIntStateOf(-1) }
     var center by remember { mutableFloatStateOf(0f) }
     fun updateTarget() {
         val from = order.indexOf(lifted)
         val visible = state.layoutInfo.visibleItemsInfo
-        val item = visible.firstOrNull { it.key == lifted } ?: return
+        val item = visible.firstOrNull { it.key == keys.getOrNull(lifted) } ?: return
         val target = visible.minByOrNull { kotlin.math.abs(center - it.offset - it.size / 2f) } ?: return
         if (item.index == from && target.index != from && target.index in order.indices) {
             order.add(target.index, order.removeAt(from))
@@ -51,26 +59,29 @@ internal fun ReorderableQueue(
         }
     }
     LaunchedEffect(lifted, queue) {
+        var previous = withFrameNanos { it }
         while (lifted >= 0) {
+            val now = withFrameNanos { it }
+            val step = ((now - previous) / 16_666_667f).coerceIn(0f, 2f)
+            previous = now
             val end = state.layoutInfo.viewportEndOffset
             val scroll = when {
                 center < edge -> (center - edge) * .2f
                 center > end - edge -> (center - end + edge) * .2f
                 else -> 0f
             }
-            if (scroll != 0f) state.scrollBy(scroll)
+            if (scroll != 0f) state.scrollBy(scroll * step)
             updateTarget()
-            delay(16)
         }
     }
     LazyColumn(state = state, modifier = Modifier.floatingEdge(), contentPadding = PaddingValues(bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        itemsIndexed(order, key = { _, original -> original }) { _, i ->
+        itemsIndexed(order, key = { _, original -> keys[original] }) { _, i ->
             val dragging = lifted == i
             val grip = Modifier.pointerInput(queue, i) {
                 detectVerticalDragGestures(
                     onDragStart = {
-                        val item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == i }
+                        val item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == keys[i] }
                         if (item != null) {
                             center = item.offset + item.size / 2f
                             lifted = i
@@ -93,18 +104,20 @@ internal fun ReorderableQueue(
                     updateTarget()
                 }
             }
+            val elevation = animateFloatAsState(if (dragging && motion) 1f else 0f,
+                if (motion) spring(.8f, 540f) else snap(), label = "Queue lift")
             val placement = when {
                 dragging -> Modifier.zIndex(1f).graphicsLayer {
-                    val item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == i }
+                    val item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == keys[i] }
                     if (item != null) translationY = center - item.offset - item.size / 2f
                     if (motion) {
-                        scaleX = 1.018f
+                        scaleX = 1f + .028f * elevation.value
                         scaleY = 1.018f
-                        shadowElevation = 8.dp.toPx()
+                        shadowElevation = 12.dp.toPx() * elevation.value
                         shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
                     }
                 }
-                motion -> Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+                motion -> Modifier.animateItem(fadeInSpec = tween(150), placementSpec = spring(.88f, 490f), fadeOutSpec = tween(145))
                 else -> Modifier
             }
             Column(placement.padding(vertical = 1.dp)) { row(i, queue[i], grip) }
