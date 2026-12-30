@@ -106,6 +106,9 @@ interface Library {
 
     @Query("SELECT * FROM Attempt ORDER BY at DESC LIMIT 100") fun history(): Flow<List<Attempt>>
 
+    @Query("DELETE FROM Attempt WHERE status NOT IN ('Queued', 'Importing')")
+    suspend fun clearHistory()
+
     @Query("SELECT * FROM Sound WHERE checksum=:hash LIMIT 1")
     suspend fun identical(hash: String): Sound?
 

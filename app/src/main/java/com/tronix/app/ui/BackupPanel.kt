@@ -9,53 +9,34 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.tronix.app.Tronix
-import com.tronix.app.data.Backup
-import kotlinx.coroutines.*
 
 @Composable
 fun BackupPanel(app: Tronix, onReplace: () -> Unit) {
     var pending by remember { mutableStateOf<Uri?>(null) }
     var confirm by remember { mutableStateOf(false) }
-    var task by remember { mutableStateOf<Job?>(null) }
-    var status by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-    val backup = remember { Backup(app) }
-    fun run(uri: Uri, write: Boolean, replace: Boolean = false) {
-        task = scope.launch {
-            try {
-                if (write) backup.write(uri) { status = it }
-                else backup.restore(uri, replace) { status = it }
-                if (replace) onReplace()
-                status = if (write) "Backup saved" else "Library restored"
-            } catch (e: CancellationException) {
-                status = "Cancelled"
-                throw e
-            } catch (e: Exception) {
-                status = e.message ?: "Could not open backup."
-            } finally {
-                task = null
-            }
-        }
-    }
+    val task = app.backup
+    val running by task.running.collectAsState()
+    val status by task.status.collectAsState()
     val save =
         rememberLauncherForActivityResult(
             ActivityResultContracts.CreateDocument("application/zip")
         ) {
-            it?.let { uri -> run(uri, true) }
+            it?.let(task::write)
         }
     val open =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { pending = it }
     Spacer(Modifier.height(16.dp))
     Label("Local backup")
-    Row {
-        TextButton(enabled = task == null, onClick = { save.launch("Library.tronixbackup") }) {
+    FlowRow(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        QuietButton(enabled = !running, onClick = { save.launch("Library.tronixbackup") }) {
             Text("Back up library")
         }
-        TextButton(enabled = task == null, onClick = { open.launch(arrayOf("*/*")) }) {
+        QuietButton(enabled = !running, onClick = { open.launch(arrayOf("*/*")) }) {
             Text("Restore")
         }
+        if (running) TextButton(onClick = task::cancel) { Text("Cancel") }
     }
-    if (status.isNotBlank()) Text(status, Modifier.padding(bottom = 8.dp))
+    if (status.isNotBlank()) Text(status, Modifier.padding(bottom = 8.dp), color = Muted)
     pending?.let { uri ->
         AlertDialog(
             modifier = Modifier.reveal(lift = 16).panelGlass(),
@@ -75,8 +56,9 @@ fun BackupPanel(app: Tronix, onReplace: () -> Unit) {
             confirmButton = {
                 TextButton(
                     onClick = {
+                        val replace = confirm
                         pending = null
-                        run(uri, false, confirm)
+                        task.restore(uri, confirm) { if (replace) onReplace() }
                         confirm = false
                     }
                 ) {

@@ -89,4 +89,35 @@ class ImportRulesTest {
         assertTrue(filters.contains("afade=t=out:st=0.0:"))
         assertFalse(filters.contains("st=-"))
     }
+
+    @Test
+    fun blockedNetworkIsNotReportedAsABrokenVideo() {
+        val message = TikTok.failure(
+            "WARNING: [TikTok] The extractor is attempting impersonation, but no impersonate target is available. " +
+                "If you encounter errors, then see https://github.com/yt-dlp/yt-dlp#impersonation\n" +
+                "ERROR: [TikTok] 6748451240264420610: Your IP address is blocked from accessing this post"
+        )
+        assertEquals("TikTok is blocking this video on your current network. Try another connection, or choose a saved video.", message)
+    }
+
+    @Test
+    fun privateAndRemovedVideosHaveDifferentMessages() {
+        assertEquals("This video is private or needs a TikTok login. Choose a saved video instead.",
+            TikTok.failure("ERROR: [TikTok] 1: This post is private. Log into an account that has access"))
+        assertEquals("This video was removed or isn’t available in your region.",
+            TikTok.failure("ERROR: [TikTok] 1: Video not available, status code 10204"))
+    }
+
+    @Test
+    fun warningsDoNotDecideTheMessage() {
+        assertEquals("TikTok changed how this video loads. Retry later, or choose a saved video.",
+            TikTok.failure("WARNING: [TikTok] login cookies were not used; network retry\n" +
+                "ERROR: [TikTok] 1: Unable to extract universal data for rehydration"))
+    }
+
+    @Test
+    fun connectionProblemsAskToRetry() {
+        assertEquals("Couldn’t reach TikTok. Check your connection and retry.",
+            TikTok.failure("ERROR: [TikTok] 1: Unable to download webpage: <urlopen error [Errno 7] Failed to resolve 'www.tiktok.com'>"))
+    }
 }

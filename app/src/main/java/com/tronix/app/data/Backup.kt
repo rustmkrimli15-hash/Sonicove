@@ -1,12 +1,13 @@
 package com.tronix.app.data
 
 import android.net.Uri
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.*
 import androidx.room.withTransaction
 import com.tronix.app.Tronix
 import com.tronix.app.media.Audio
 import com.tronix.app.media.TikTok
+import com.tronix.app.ui.playlistArtworkKey
+import com.tronix.app.ui.portableSettings
 import com.tronix.app.ui.settings
 import java.io.*
 import java.util.UUID
@@ -27,6 +28,36 @@ private fun obj(vararg entries: Pair<String, Any?>) =
     JSONObject().also { j -> entries.forEach { (k, v) -> j.put(k, v ?: JSONObject.NULL) } }
 
 private val amoled = booleanPreferencesKey("amoled")
+
+private const val CoverFolder = "playlist-covers/"
+
+private fun Preferences.portable() = JSONArray(
+    asMap().filterKeys { it.name in portableSettings }.mapNotNull { (key, value) ->
+        when (value) {
+            is Boolean -> obj("key" to key.name, "type" to "boolean", "value" to value)
+            is Int -> obj("key" to key.name, "type" to "int", "value" to value)
+            is Float -> obj("key" to key.name, "type" to "float", "value" to value.toDouble())
+            is String -> obj("key" to key.name, "type" to "string", "value" to value)
+            is Set<*> -> obj("key" to key.name, "type" to "strings", "value" to JSONArray(value.toList()))
+            else -> null
+        }
+    }
+)
+
+/** Read every value before anything is replaced, so a damaged entry can't leave settings half restored. */
+private fun readSettings(rows: List<JSONObject>): List<Preferences.Pair<*>> = rows.mapNotNull { j ->
+    val name = j.getString("key")
+    if (name !in portableSettings) return@mapNotNull null
+    when (j.getString("type")) {
+        "boolean" -> booleanPreferencesKey(name) to j.getBoolean("value")
+        "int" -> intPreferencesKey(name) to j.getInt("value")
+        "float" -> floatPreferencesKey(name) to j.getDouble("value").toFloat()
+        "string" -> stringPreferencesKey(name) to j.getString("value")
+        "strings" -> stringSetPreferencesKey(name) to
+            j.getJSONArray("value").let { a -> (0 until a.length()).map(a::getString).toSet() }
+        else -> null
+    }
+}
 
 class Backup(private val app: Tronix) {
     private val dao = app.db.library()
@@ -67,6 +98,13 @@ class Backup(private val app: Tronix) {
                 }
             val presets = dao.presets().first()
             val settings = app.settings.data.first()
+            val listIds = lists.mapTo(hashSetOf()) { it.id }
+            val soundIds = sounds.mapTo(hashSetOf()) { it.id }
+            val covers = settings[playlistArtworkKey].orEmpty()
+                .associate { it.substringBefore(':') to it.substringAfter(':') }
+                .filter { (list, value) -> list in listIds &&
+                    if (value.startsWith(CoverFolder)) File(app.filesDir, value).isFile else value in soundIds }
+            val coverFiles = covers.filterValues { it.startsWith(CoverFolder) }
             val rows = JSONArray()
             for ((i, s) in sounds.withIndex()) {
                 progress("Checking artwork ${i+1}/${sounds.size}")
@@ -74,7 +112,15 @@ class Backup(private val app: Tronix) {
             }
             val manifest =
                 obj(
-                    "version" to 1,
+                    // Older versions reject archive entries they don't know, so only backups
+                    // that carry cover images need the newer version.
+                    "version" to if (coverFiles.isEmpty()) 1 else 2,
+                    "settings" to settings.portable(),
+                    "covers" to JSONArray(covers.map { (list, value) ->
+                        val file = list in coverFiles
+                        obj("playlist" to list, "sound" to value.takeUnless { file },
+                            "hash" to if (file) Audio.checksum(File(app.filesDir, value)) else null)
+                    }),
                     "sounds" to rows,
                     "amoled" to (settings[amoled] ?: false),
                     "dynamic" to (settings[booleanPreferencesKey("dynamic")] ?: true),
@@ -123,6 +169,11 @@ class Backup(private val app: Tronix) {
                             zip.closeEntry()
                         }
                     }
+                    for ((list, path) in coverFiles) {
+                        zip.putNextEntry(ZipEntry("$list.cover"))
+                        File(app.filesDir, path).inputStream().use { it.copyTo(zip) }
+                        zip.closeEntry()
+                    }
                 }
         }
 
@@ -144,7 +195,7 @@ class Backup(private val app: Tronix) {
                             bytes.write(buf, 0, n)
                         }
                         val manifest = JSONObject(bytes.toString("UTF-8"))
-                        require(manifest.getInt("version") == 1) { "Unsupported backup version." }
+                        require(manifest.getInt("version") in 1..2) { "Unsupported backup version." }
                         val rows = manifest.getJSONArray("sounds").objects()
                         val expected = mutableMapOf<String, String>()
                         for (j in rows) {
@@ -154,6 +205,8 @@ class Backup(private val app: Tronix) {
                             }
                             j.optional("artHash")?.let { expected["$id.art"] = it }
                         }
+                        for (j in manifest.optJSONArray("covers")?.objects().orEmpty())
+                            j.optional("hash")?.let { expected["${uuid(j.getString("playlist"))}.cover"] = it }
                         val limit =
                             (dir.usableSpace - 64L * 1024 * 1024).coerceAtMost(
                                 64L * 1024 * 1024 * 1024
@@ -228,6 +281,13 @@ class Backup(private val app: Tronix) {
         require(members.all { it.playlist in listIds && it.sound in ids }) {
             "Playlist references missing media."
         }
+        val covers = manifest.optJSONArray("covers")?.objects().orEmpty().map {
+            Triple(uuid(it.getString("playlist")), it.optional("sound")?.let(::uuid), it.optional("hash"))
+        }
+        require(covers.all { (list, sound, _) -> list in listIds && (sound == null || sound in ids) }) {
+            "Playlist cover references missing media."
+        }
+        val savedSettings = manifest.optJSONArray("settings")?.objects()?.let(::readSettings)
         val restored = rows.mapIndexed { i, j ->
             val id = j.getString("id")
             val file = File(dir, "$id.audio")
@@ -268,6 +328,7 @@ class Backup(private val app: Tronix) {
         var applySettings = replace
         val obsolete = mutableListOf<String>()
         val newFiles = mutableListOf<File>()
+        val newCovers = mutableMapOf<String, String>()
         try {
             app.db.withTransaction {
                 val existing = dao.sounds().first()
@@ -305,6 +366,17 @@ class Backup(private val app: Tronix) {
                     )
                 }
                 for (list in lists) if (replace || oldLists.none { it.id == list.id }) dao.add(list)
+                for ((list, sound, hash) in covers) {
+                    if (!replace && oldLists.any { it.id == list }) continue
+                    newCovers[list] = if (sound != null) map.getValue(sound) else {
+                        if (hash == null) continue
+                        val f = File(app.filesDir, "$CoverFolder${UUID.randomUUID()}.jpg")
+                        f.parentFile!!.mkdirs()
+                        check(File(dir, "$list.cover").renameTo(f))
+                        newFiles += f
+                        f.relativeTo(app.filesDir).path
+                    }
+                }
                 for (m in members) dao.add(m.copy(sound = map.getValue(m.sound)))
                 for (p in presets) if (replace || oldPresets.none { it.name == p.name }) dao.save(p)
             }
@@ -312,12 +384,56 @@ class Backup(private val app: Tronix) {
             newFiles.forEach { it.delete() }
             throw e
         }
-        for (path in obsolete) File(app.filesDir, path).delete()
-        if (applySettings)
-            app.settings.edit {
-                it[amoled] = manifest.optBoolean("amoled", false)
-                it[booleanPreferencesKey("dynamic")] = manifest.optBoolean("dynamic", true)
-                it[booleanPreferencesKey("reduceMotion")] = manifest.optBoolean("reduced", false)
+        app.settings.edit {
+            val old = it[playlistArtworkKey].orEmpty()
+            if (replace) old.map { row -> row.substringAfter(':') }.filterTo(obsolete) { path -> path.startsWith(CoverFolder) }
+            it[playlistArtworkKey] = (if (replace) emptySet() else old) + newCovers.map { (list, value) -> "$list:$value" }
+            if (applySettings) {
+                if (savedSettings != null) {
+                    portableSettings.values.forEach { key -> it.remove(key) }
+                    it.putAll(*savedSettings.toTypedArray())
+                } else {
+                    // Backups made before 0.9.1 only carried these three.
+                    it[amoled] = manifest.optBoolean("amoled", false)
+                    it[booleanPreferencesKey("dynamic")] = manifest.optBoolean("dynamic", true)
+                    it[booleanPreferencesKey("reduceMotion")] = manifest.optBoolean("reduced", false)
+                }
             }
+        }
+        for (path in obsolete) File(app.filesDir, path).delete()
+    }
+}
+
+/** Runs a backup outside the settings screen, so leaving that page doesn't stop it halfway. */
+class BackupTask(private val app: Tronix) {
+    private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
+    private var job: Job? = null
+    val running = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val status = kotlinx.coroutines.flow.MutableStateFlow("")
+
+    fun write(uri: Uri) = start("Backup saved") { Backup(app).write(uri) { status.value = it } }
+
+    fun restore(uri: Uri, replace: Boolean, done: () -> Unit = {}) = start("Library restored") {
+        Backup(app).restore(uri, replace) { status.value = it }
+        done()
+    }
+
+    fun cancel() { job?.cancel() }
+
+    private fun start(finished: String, work: suspend () -> Unit) {
+        if (running.value) return
+        running.value = true
+        job = scope.launch {
+            try {
+                work()
+                status.value = finished
+            } catch (e: CancellationException) {
+                status.value = "Cancelled"
+            } catch (e: Exception) {
+                status.value = e.message ?: "Could not open backup."
+            } finally {
+                running.value = false
+            }
+        }
     }
 }

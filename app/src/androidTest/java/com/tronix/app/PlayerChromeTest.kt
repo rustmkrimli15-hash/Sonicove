@@ -445,6 +445,45 @@ class PlayerChromeTest {
     }
 
     @Test
+    fun searchResultsStayVisibleAboveTheKeyboard() = runBlocking {
+        val prefix = UUID.randomUUID().toString().take(5)
+        val sounds = listOf(fixture("$prefix Harbor", Color.CYAN), fixture("$prefix Meadow", Color.YELLOW))
+        val activity = inst.startActivitySync(
+            Intent(app, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        )
+        fun keyboardHeight() = onMain {
+            androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView)
+                ?.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())?.bottom ?: 0
+        }
+        try {
+            clickTab("Library")
+            node("Search sounds")
+            clickTab("Quick search")
+            node("Close search")
+            await("keyboard opens") { keyboardHeight() > 0 }
+            SystemClock.sleep(800)
+            setText("Search sounds", "$prefix Harbor")
+            await("the search bar sits on the keyboard") {
+                if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+                val keyboardTop = onMain { activity.window.decorView.height } - keyboardHeight()
+                val bar = bounds("Close search") ?: return@await false
+                keyboardTop - bar.bottom in 0..(60 * density).toInt()
+            }
+            assertTrue("The matching sound is on screen", node(sounds.first().title).top > 0)
+        } finally {
+            onMain { activity.finish() }
+            withContext(Dispatchers.IO) {
+                for (sound in sounds) {
+                    app.db.library().remove(sound)
+                    File(app.filesDir, sound.file).delete()
+                    sound.art?.let { File(app.filesDir, it).delete() }
+                }
+            }
+        }
+    }
+
+    @Test
     fun expandingSearchFiltersLibraryAndRestoresTabs() = runBlocking {
         val dao = app.db.library()
         val prefix = UUID.randomUUID().toString().take(5)
@@ -677,7 +716,7 @@ class PlayerChromeTest {
             node("Edit sound")
             saveScreenshot("long-title")
             clickAction("Effects")
-            node("Speed  1.00×")
+            node("1.00×")
             saveScreenshot("effects")
             back()
             node("Playback position")
@@ -790,6 +829,145 @@ class PlayerChromeTest {
             }
             app.db.library().remove(sound)
             File(app.filesDir, sound.file).delete()
+        }
+    }
+
+    @Test
+    fun deletingASecondSoundKeepsTheFirstDeleted() = runBlocking<Unit> {
+        val dao = app.db.library()
+        val prefix = "Delete ${UUID.randomUUID().toString().take(4)}"
+        val first = fixture("$prefix one", null)
+        val second = fixture("$prefix two", null)
+        val activity = openApp()
+        try {
+            clickAction("Library")
+            deleteFromLibrary(first.title)
+            node("Deleted ${first.title}")
+            deleteFromLibrary(second.title)
+            node("Deleted ${second.title}")
+            await("the first sound stays deleted") { runBlocking { dao.get(first.id) } == null }
+            assertFalse("its audio file is removed", File(app.filesDir, first.file).exists())
+            clickAction("Undo")
+            node(second.title)
+            assertNotNull("Undo keeps the second sound", dao.get(second.id))
+            assertNull(bounds(first.title))
+        } finally {
+            onMain { activity.finish() }
+            discard(first, second)
+        }
+    }
+
+    @Test
+    fun playlistCoverCanBeChosenFromTheMenu() = runBlocking<Unit> {
+        val dao = app.db.library()
+        val prefix = "Cover ${UUID.randomUUID().toString().take(4)}"
+        val sound = fixture("$prefix sound", Color.MAGENTA)
+        val mix = Playlist(UUID.randomUUID().toString(), "$prefix mix").also { dao.add(it) }
+        val covers = androidx.datastore.preferences.core.stringSetPreferencesKey("playlistArtwork")
+        val activity = openApp()
+        try {
+            clickAction("Library")
+            node("Search sounds")
+            clickTab("Playlists")
+            clickAction(mix.name)
+            clickAction("Playlist options")
+            clickAction("Choose cover")
+            node("Choose image from device")
+            clickAction(sound.title)
+            assertNotNull("the chosen cover is stored", kotlinx.coroutines.withTimeoutOrNull(6000) {
+                app.settings.data.first { "${mix.id}:${sound.id}" in it[covers].orEmpty() }
+            })
+        } finally {
+            onMain { activity.finish() }
+            app.settings.edit { data ->
+                data[covers] = data[covers].orEmpty().filterNot { it.startsWith(mix.id) }.toSet()
+            }
+            dao.remove(mix)
+            discard(sound)
+        }
+    }
+
+    @Test
+    fun transportStaysStillBetweenShortAndLongTitles() = runBlocking<Unit> {
+        val short = fixture("Tiny", Color.CYAN)
+        val long = fixture("A very long title that always needs a second line in the player layout", Color.CYAN)
+        val activity = openApp()
+        val player = connect()
+        try {
+            onMain {
+                player.shuffleModeEnabled = false
+                player.setMediaItems(listOf(short, long).map { it.item(app) })
+                player.prepare()
+            }
+            clickAction("Open Now Playing")
+            node("Shuffle")
+            SystemClock.sleep(1200)
+            val before = node("Shuffle").top
+            onMain { player.seekToNextMediaItem() }
+            node(long.title)
+            SystemClock.sleep(1200)
+            assertEquals("Controls keep their place", before.toFloat(), node("Shuffle").top.toFloat(), density * 1.5f)
+        } finally {
+            onMain { player.clearMediaItems(); player.release(); activity.finish() }
+            discard(short, long)
+        }
+    }
+
+    @Test
+    fun importHistoryCanBeClearedAndRestored() = runBlocking<Unit> {
+        val dao = app.db.library()
+        val before = dao.history().first()
+        val failed = com.tronix.app.data.Attempt(UUID.randomUUID().toString(), "https://www.tiktok.com/@a/video/12345678",
+            "Failed", detail = "Reason ${UUID.randomUUID()}")
+        dao.record(failed)
+        val activity = openApp()
+        try {
+            clickAction("Import sounds")
+            node(failed.detail)
+            clickAction("Clear history")
+            await("history is empty") { runBlocking { dao.history().first() }.isEmpty() }
+            node("No imports yet.")
+            clickAction("Undo")
+            node(failed.detail)
+        } finally {
+            onMain { activity.finish() }
+            dao.record(failed.copy(status = "Cancelled"))
+            before.forEach { dao.record(it) }
+        }
+    }
+
+    private fun openApp(): Activity = inst.startActivitySync(
+        Intent(app, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+    )
+
+    private suspend fun connect(): MediaController = withContext(Dispatchers.Main) {
+        MediaController.Builder(app, SessionToken(app, ComponentName(app, Playback::class.java))).buildAsync()
+    }.get(15, TimeUnit.SECONDS)
+
+    private fun deleteFromLibrary(title: String) {
+        node(title)
+        SystemClock.sleep(600)
+        var found: Rect? = null
+        await("row for $title") {
+            if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            found = generateSequence(accessibilityNode(title)) { it.parent }.firstOrNull { it.isClickable }
+                ?.let { row -> Rect().also(row::getBoundsInScreen) }
+            found != null
+        }
+        val row = found!!
+        val x = row.right - 24 * density
+        val down = pointer(MotionEvent.ACTION_DOWN, x, row.exactCenterY())
+        pointer(MotionEvent.ACTION_UP, x, row.exactCenterY(), down)
+        clickAction("Delete sound")
+        clickAction("Delete")
+    }
+
+    private suspend fun discard(vararg sounds: Sound) = withContext(Dispatchers.IO) {
+        for (sound in sounds) {
+            app.db.library().remove(sound)
+            File(app.filesDir, sound.file).delete()
+            sound.art?.let { File(app.filesDir, it).delete() }
         }
     }
 

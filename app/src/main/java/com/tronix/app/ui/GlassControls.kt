@@ -4,10 +4,8 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,10 +26,10 @@ internal fun panelTint(): Color {
 }
 
 @Composable
-internal fun Modifier.panelGlass(sheet: Boolean = false): Modifier {
+internal fun Modifier.panelGlass(sheet: Boolean = false, radius: androidx.compose.ui.unit.Dp = 28.dp): Modifier {
     val prefs = LocalAppearance.current
     val frost = prefs.glassStyle == GlassStyle.Frosted
-    val shape = if (sheet) RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp) else RoundedCornerShape(28.dp)
+    val shape = if (sheet) RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp) else RoundedCornerShape(radius)
     val accent = MaterialTheme.colorScheme.primary
     val base = panelTint()
     val top = lerp(base, accent, if (frost) .10f else .14f)
@@ -58,6 +56,16 @@ internal fun GlassSheet(
         dragHandle = null,
         contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
     ) {
+        // The sheet has its own window, which follows the phone's light theme. Our glass is always dark.
+        val view = androidx.compose.ui.platform.LocalView.current
+        SideEffect {
+            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { window ->
+                androidx.core.view.WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = false
+                    isAppearanceLightNavigationBars = false
+                }
+            }
+        }
         Column(Modifier.fillMaxWidth().panelGlass(sheet = true).navigationBarsPadding()) {
             BottomSheetDefaults.DragHandle(Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally))
             content()
@@ -88,28 +96,9 @@ internal fun Modifier.glassPress(source: MutableInteractionSource): Modifier {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ToneSlider(
-    value: Float,
-    change: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
-    steps: Int = 0,
-    onValueChangeFinished: (() -> Unit)? = null,
-    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
-    tint: Color = MaterialTheme.colorScheme.primary,
-    colors: SliderColors = SliderDefaults.colors(thumbColor = tint, activeTrackColor = tint,
-        inactiveTrackColor = tint.copy(.17f)),
-) {
-    val dragging by interactionSource.collectIsDraggedAsState()
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale = animateFloatAsState(if (pressed || dragging) 1.24f else 1f,
-        if (LocalMotion.current) spring(.72f, 620f) else snap(), label = "Slider grip")
-    Slider(value, change, modifier, valueRange = valueRange, steps = steps,
-        onValueChangeFinished = onValueChangeFinished, colors = colors,
-        interactionSource = interactionSource, thumb = {
-            Box(Modifier.size(18.dp).graphicsLayer { scaleX = scale.value; scaleY = scaleX }
-                .background(tint, CircleShape).border(1.dp, Color.White.copy(.48f), CircleShape))
-        })
+internal fun GlassMenu(open: Boolean, dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    DropdownMenu(open, dismiss, containerColor = panelTint(), shape = RoundedCornerShape(20.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Brush.linearGradient(
+            listOf(Color.White.copy(.26f), Color.White.copy(.07f), Color.White.copy(.14f)))), content = content)
 }

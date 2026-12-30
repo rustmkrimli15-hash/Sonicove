@@ -329,11 +329,11 @@ fun TronixScreen(
                         .onFailure { error = "Could not write the export." }
                 }
         }
-    val chosenCovers by remember { app.settings.data.map { it[stringSetPreferencesKey("playlistArtwork")].orEmpty() } }.collectAsState(emptySet())
+    val chosenCovers by remember { app.settings.data.map { it[playlistArtworkKey].orEmpty() } }.collectAsState(emptySet())
     suspend fun setCover(target: String, value: String?) {
         val old = chosenCovers.find { it.startsWith("$target:") }?.substringAfter(":")
         app.settings.edit { data ->
-            val key = stringSetPreferencesKey("playlistArtwork")
+            val key = playlistArtworkKey
             val rest = data[key].orEmpty().filterNot { it.startsWith("$target:") }.toSet()
             data[key] = if (value == null) rest else rest + "$target:$value"
         }
@@ -363,20 +363,33 @@ fun TronixScreen(
             "Never played" to sounds.filter { it.plays == 0 },
             "Recently imported" to sounds.take(25))
     }
-    LaunchedEffect(pendingDelete) {
-        if (pendingDelete.isBlank()) return@LaunchedEffect
-        val track = dao.get(pendingDelete) ?: return@LaunchedEffect
-        snackbar.currentSnackbarData?.dismiss()
-        if (snackbar.showSnackbar("Deleted " + track.title, "Undo", duration = SnackbarDuration.Long) != SnackbarResult.ActionPerformed) {
-            if (player != null) for (i in player.mediaItemCount - 1 downTo 0)
-                if (player.getMediaItemAt(i).mediaId == track.id) player.removeMediaItem(i)
-            dao.remove(track)
-            withContext(Dispatchers.IO) {
-                File(app.filesDir, track.file).delete()
-                track.art?.let { File(app.filesDir, it).delete() }
-            }
+    suspend fun finishDelete(id: String) {
+        val track = dao.get(id) ?: return
+        if (player != null) for (i in player.mediaItemCount - 1 downTo 0)
+            if (player.getMediaItemAt(i).mediaId == id) player.removeMediaItem(i)
+        dao.remove(track)
+        withContext(Dispatchers.IO) {
+            File(app.filesDir, track.file).delete()
+            track.art?.let { File(app.filesDir, it).delete() }
         }
-        pendingDelete = ""
+    }
+    // Only the latest deletion can be undone, so settle an earlier one before replacing it.
+    fun requestDelete(id: String) {
+        scope.launch {
+            val waiting = pendingDelete
+            if (waiting.isNotBlank() && waiting != id) finishDelete(waiting)
+            pendingDelete = id
+        }
+    }
+    LaunchedEffect(pendingDelete) {
+        val id = pendingDelete.ifBlank { return@LaunchedEffect }
+        val track = dao.get(id)
+        if (track != null) {
+            snackbar.currentSnackbarData?.dismiss()
+            if (snackbar.showSnackbar("Deleted " + track.title, "Undo", duration = SnackbarDuration.Long) != SnackbarResult.ActionPerformed)
+                finishDelete(id)
+        }
+        if (pendingDelete == id) pendingDelete = ""
     }
     val bg = if (black) Color.Black else Obsidian
     val companion = androidx.compose.animation.animateColorAsState(
@@ -491,8 +504,7 @@ fun TronixScreen(
                         Box {
                             var menu by remember(collection) { mutableStateOf(false) }
                             Action(Icons.Rounded.MoreVert, "Playlist options") { menu = true }
-                            DropdownMenu(menu, { menu = false }, containerColor = panelTint(),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) {
+                            GlassMenu(menu, { menu = false }) {
                                 listOf("Choose cover", "Rename playlist", "Delete playlist").forEach { option ->
                                     if (option == "Delete playlist") HorizontalDivider()
                                     DropdownMenuItem(text = {
@@ -511,9 +523,10 @@ fun TronixScreen(
                     if (!playlistDetail && basePage != "Import")
                         Action(Icons.Rounded.AddCircleOutline, "Import sounds") { show("Import") }
                 }
+                Box(Modifier.weight(1f)) {
                 AnimatedContent(
                     targetState = route,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxSize(),
                     transitionSpec = {
                         if (motion) {
                             val from = tabIndex(initialState)
@@ -556,6 +569,15 @@ fun TronixScreen(
                                         ?.let { play(it) }
                                 },
                                 { app.imports.enqueue(it, true) },
+                                {
+                                    val cleared = history.filterNot { it.status in listOf("Queued", "Importing") }
+                                    scope.launch {
+                                        dao.clearHistory()
+                                        if (snackbar.showSnackbar("Import history cleared", "Undo",
+                                                duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed)
+                                            cleared.forEach { dao.record(it) }
+                                    }
+                                },
                                 { sound ->
                                     selection = sound
                                     dialog = "Actions"
@@ -634,60 +656,32 @@ fun TronixScreen(
                                         else if (i == 0 && currentIndex > 0) Label("Played")
                                         val isActive = i == currentIndex
                                         val matching = sounds.find { it.id == m.mediaId }
-                                        GlassCard(
-                                            modifier = Modifier.fillMaxWidth().clickable {
+                                        MediaRow(
+                                            m.mediaMetadata.title?.toString().orEmpty(),
+                                            matching?.artist?.ifBlank { matching.source } ?: m.mediaMetadata.artist?.toString().orEmpty(),
+                                            active = isActive,
+                                            onClick = {
                                                 player?.seekToDefaultPosition(windows[i])
                                                 player?.play()
                                             },
-                                            radius = 20.dp,
-                                            accent = accent,
-                                            highlighted = isActive,
-                                        ) {
-                                            Row(
-                                                Modifier.fillMaxWidth()
-                                                    .background(if (isActive) accent.copy(.13f) else Color.Transparent)
-                                                    .padding(horizontal = 8.dp, vertical = if (isActive) 9.dp else 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                if (!isActive) {
-                                                    Icon(
-                                                        Icons.Rounded.DragIndicator,
-                                                        "Reorder " + m.mediaMetadata.title,
-                                                        tint = Muted.copy(alpha = .55f),
-                                                        modifier = Modifier.size(36.dp, 48.dp).then(grip),
-                                                    )
-                                                }
-                                                Cover(
-                                                    matching,
-                                                    Modifier.size(if (isActive) 48.dp else 42.dp),
-                                                    radius = prefs.coverStyle.rowRadius,
-                                                )
-                                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                                    Text(
-                                                        m.mediaMetadata.title?.toString().orEmpty(),
-                                                        maxLines = if (isActive || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.1f) 2 else 1,
-                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                                                        color = if (isActive) Color.White else Color.White.copy(alpha = .92f),
-                                                    )
-                                                    Text(
-                                                        matching?.artist?.ifBlank { matching.source }
-                                                            ?: m.mediaMetadata.artist?.toString().orEmpty(),
-                                                        color = Muted,
-                                                        fontSize = 12.sp,
-                                                        maxLines = 1,
-                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                                    )
-                                                }
-                                                if (isActive) {
+                                            titleLines = if (isActive || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.1f) 2 else 1,
+                                            leading = {
+                                                // The equaliser stands where the other rows have a grip, so covers line up.
+                                                if (isActive) Box(Modifier.size(36.dp, 48.dp), contentAlignment = Alignment.Center) {
                                                     if (playing) PlayingBars(accent)
-                                                    Spacer(Modifier.width(8.dp))
+                                                    else Icon(Icons.Rounded.GraphicEq, "Paused", Modifier.size(18.dp), tint = accent.copy(alpha = .6f))
+                                                } else Icon(Icons.Rounded.DragIndicator, "Reorder " + m.mediaMetadata.title,
+                                                    Modifier.size(36.dp, 48.dp).then(grip), tint = Muted.copy(alpha = .55f))
+                                            },
+                                            cover = { Cover(matching, Modifier.size(46.dp), radius = prefs.coverStyle.rowRadius) },
+                                        ) {
+                                                if (isActive) {
                                                     Surface(
                                                         onClick = ::toggle,
                                                         shape = androidx.compose.foundation.shape.CircleShape,
                                                         color = accent,
                                                         contentColor = prefs.accentTheme.onColor,
-                                                        modifier = Modifier.size(44.dp),
+                                                        modifier = Modifier.padding(end = 4.dp).size(40.dp),
                                                     ) {
                                                         Box(contentAlignment = Alignment.Center) {
                                                             Icon(
@@ -716,7 +710,6 @@ fun TronixScreen(
                                                         }
                                                     }
                                                 }
-                                            }
                                         }
                                     }
                                 }
@@ -772,8 +765,11 @@ fun TronixScreen(
                                 }
                                 if (collection.isEmpty()) {
                                     item {
-                                        TextButton(onClick = { dialog = "New playlist" }) {
-                                            Text("＋  Create playlist")
+                                        QuietButton(onClick = { dialog = "New playlist" },
+                                            modifier = Modifier.padding(top = 4.dp, bottom = 16.dp)) {
+                                            Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Create playlist")
                                         }
                                     }
                                     item {
@@ -824,7 +820,7 @@ fun TronixScreen(
                                                     Spacer(Modifier.width(6.dp))
                                                     Text("Play all")
                                                 }
-                                                FilledTonalButton(
+                                                QuietButton(
                                                     onClick = {
                                                         player?.shuffleModeEnabled = true
                                                         play(group.random(), group)
@@ -912,9 +908,11 @@ fun TronixScreen(
                     if (hasFloatingNavigation(activePage) || activePage == "Editor" || activePage == "Import") tabStates.SaveableStateProvider(activeRoute, screen)
                     else screen()
                 }
+                GlassMessages(snackbar, Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = LocalDockInset.current + 10.dp))
+                }
             }
         }
-        SnackbarHost(snackbar, Modifier.safeDrawingPadding().padding(top = 8.dp))
         if (dialog == "Actions")
             selection?.let { s ->
                 SoundActionsSheet(
@@ -1015,7 +1013,7 @@ fun TronixScreen(
                             if (prefs.confirmDelete) {
                                 dialog = action
                             } else {
-                                pendingDelete = s.id
+                                requestDelete(s.id)
                             }
                         }
                         else -> dialog = action
@@ -1036,13 +1034,46 @@ fun TronixScreen(
                 )
             }
         }
+        if (dialog == "Add to playlist") {
+            val ids = selection?.let { listOf(it.id) } ?: batchIds
+            PlaylistPickerSheet(playlists, mosaics, remember(members) { members.groupingBy { it.playlist }.eachCount() },
+                onDismiss = { dialog = "" },
+                onPick = { list ->
+                    dialog = ""
+                    scope.launch { dao.appendToPlaylist(list, ids) }
+                },
+                onCreate = { name ->
+                    dialog = ""
+                    scope.launch {
+                        val list = Playlist(UUID.randomUUID().toString(), name)
+                        dao.add(list)
+                        dao.appendToPlaylist(list.id, ids)
+                    }
+                })
+        }
+        if (dialog == "Choose cover") {
+            val target = collection
+            ChooseCoverSheet(
+                sounds,
+                chosen = chosenCovers.find { it.startsWith("$target:") }?.substringAfter(":"),
+                onDismiss = { dialog = "" },
+                onDevice = {
+                    coverTarget = target
+                    dialog = ""
+                    coverPicker.launch(arrayOf("image/*"))
+                },
+                onChoose = { id ->
+                    dialog = ""
+                    scope.launch { setCover(target, id) }
+                },
+            )
+        }
         if (
             dialog in
                 listOf(
                     "New playlist",
                     "Rename playlist",
                     "Edit metadata",
-                    "Add to playlist",
                     "Delete sound",
                     "Delete playlist",
                 )
@@ -1069,63 +1100,20 @@ fun TronixScreen(
                 onDismissRequest = { dialog = "" },
                 title = { Text(dialog) },
                 text = {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         when (dialog) {
                             "Delete sound" ->
                                 Text("Delete “${s?.title}” from Sonicove and its playlists?")
                             "Delete playlist" ->
                                 Text("Delete “${pl?.name}”? Its sounds will stay in your library.")
-                            "Choose cover" -> {
-                                TextButton(onClick = {
-                                    coverTarget = collection
-                                    dialog = ""
-                                    coverPicker.launch(arrayOf("image/*"))
-                                }) { Text("Choose image from device") }
-                                sounds.filter { it.art != null }.forEach { track ->
-                                    TextButton(onClick = {
-                                        val target = collection
-                                        scope.launch { setCover(target, track.id) }
-                                        dialog = ""
-                                    }) { Cover(track, Modifier.size(38.dp)); Text(track.title) }
-                                }
-
-                            }
-                            "Add to playlist" -> {
-                                playlists.forEach { list ->
-                                    TextButton(
-                                        onClick = {
-                                            val ids = s?.let { listOf(it.id) } ?: batchIds
-                                            scope.launch { dao.appendToPlaylist(list.id, ids) }
-                                            dialog = ""
-                                        }
-                                    ) {
-                                        Text(list.name)
-                                    }
-                                }
-                                OutlinedTextField(
-                                    name,
-                                    { name = it },
-                                    label = { Text("New playlist name") },
-                                )
-                            }
                             else ->
-                                OutlinedTextField(
-                                    name,
-                                    { name = it },
-                                    label = {
-                                        Text(if (dialog == "Edit metadata") "Title" else "Name")
-                                    },
-                                )
+                                GlassField(name, { name = it }, if (dialog == "Edit metadata") "Title" else "Name")
                         }
                         if (dialog == "Edit metadata") {
-                            OutlinedTextField(artist, { artist = it }, label = { Text("Artist") })
-                            OutlinedTextField(album, { album = it }, label = { Text("Album") })
-                            OutlinedTextField(
-                                description,
-                                { description = it },
-                                label = { Text("Description") },
-                            )
-                            OutlinedTextField(tags, { tags = it }, label = { Text("Tags") })
+                            GlassField(artist, { artist = it }, "Artist")
+                            GlassField(album, { album = it }, "Album")
+                            GlassField(description, { description = it }, "Description", singleLine = false)
+                            GlassField(tags, { tags = it }, "Tags")
                         }
                     }
                 },
@@ -1137,21 +1125,14 @@ fun TronixScreen(
                             dialog = ""
                             scope.launch {
                                 when (action) {
-                                    "New playlist",
-                                    "Add to playlist" -> {
-                                        val list =
-                                            Playlist(UUID.randomUUID().toString(), name.trim())
-                                        dao.add(list)
-                                        if (action == "Add to playlist")
-                                            dao.appendToPlaylist(list.id, s?.let { listOf(it.id) } ?: batchIds)
-                                    }
+                                    "New playlist" -> dao.add(Playlist(UUID.randomUUID().toString(), name.trim()))
                                     "Rename playlist" ->
                                         pl?.let { dao.update(it.copy(name = name.trim())) }
                                     "Delete playlist" -> {
                                         pl?.let { dao.remove(it); setCover(it.id, null) }
                                         collection = ""
                                     }
-                                    "Delete sound" -> s?.let { pendingDelete = it.id }
+                                    "Delete sound" -> s?.let { requestDelete(it.id) }
                                     "Edit metadata" ->
                                         s?.let {
                                             dao.describe(
@@ -1173,7 +1154,8 @@ fun TronixScreen(
                             }
                         },
                     ) {
-                        Text(if (dialog.startsWith("Delete")) "Delete" else "Save")
+                        if (dialog.startsWith("Delete")) Text("Delete", color = MaterialTheme.colorScheme.error)
+                        else Text("Save")
                     }
                 },
                 dismissButton = { TextButton(onClick = { dialog = "" }) { Text("Cancel") } },

@@ -2,6 +2,7 @@ package com.tronix.app
 
 import android.app.Application
 import androidx.room.Room
+import com.tronix.app.data.BackupTask
 import com.tronix.app.data.Database
 import com.tronix.app.media.Imports
 
@@ -20,6 +21,7 @@ class Tronix : Application() {
             .build()
     }
     val imports by lazy { Imports(this, db) }
+    val backup by lazy { BackupTask(this) }
 
     override fun onCreate() {
         super.onCreate()

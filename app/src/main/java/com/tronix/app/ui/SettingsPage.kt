@@ -120,7 +120,7 @@ internal fun SettingsPage(
                     "Downloads & imports" -> Icons.Rounded.Download
                     "Storage & backup" -> Icons.Rounded.Storage
                     else -> Icons.Rounded.Info
-                }, sectionColor(page))
+                }, accent)
             }
         }
     Column(
@@ -136,7 +136,7 @@ internal fun SettingsPage(
                 Triple(Icons.Rounded.LibraryMusic, "Library", "Layout, sorting and stats"),
                 Triple(Icons.Rounded.Download, "Downloads & imports", "History and notifications"),
                 Triple(Icons.Rounded.Storage, "Storage & backup", "Cache, backup and restore"),
-                Triple(Icons.Rounded.Info, "About Sonicove", "Version 0.9.0 · What’s new"),
+                Triple(Icons.Rounded.Info, "About Sonicove", "Version 0.9.1 · What’s new"),
             )
             for (group in sections.chunked(3)) {
                 GlassCard(Modifier.fillMaxWidth()) {
@@ -145,7 +145,7 @@ internal fun SettingsPage(
                             if (index > 0) HorizontalDivider(Modifier.padding(start = 68.dp), color = Color.White.copy(.07f))
                             ListItem(
                                 modifier = Modifier.pressAction { tick(); destination = name },
-                                leadingContent = { IconBadge(icon, sectionColor(name)) },
+                                leadingContent = { IconBadge(icon, accent) },
                                 headlineContent = { Text(name, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) },
                                 supportingContent = { Text(detail, color = Muted, fontSize = 13.sp) },
                                 trailingContent = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) },
@@ -177,7 +177,7 @@ internal fun SettingsPage(
                                     }
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Text("Transparency", style = MaterialTheme.typography.titleSmall)
-                                        Text("%.0f%%".format(transparency * 100), color = accent)
+                                        Text("%.0f%%".format(transparency * 100), color = accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                     ToneSlider(transparency, { transparency = it; previewGlass(it) },
                                         modifier = Modifier.semantics { contentDescription = "Player transparency" },
@@ -327,14 +327,13 @@ internal fun SettingsPage(
                         }
                         3 -> {
                             var name by rememberSaveable { mutableStateOf(prefs.displayName) }
-                            OutlinedTextField(name, { name = it.take(32) }, label = { Text("Home display name") },
-                                singleLine = true, trailingIcon = { TextButton(onClick = { update(nameKey, name.trim()) }) { Text("Save") } })
+                            GlassField(name, { name = it.take(32) }, "Home display name", trailingIcon = { TextButton(onClick = { update(nameKey, name.trim()) }) { Text("Save") } })
                             Label("Show on Home")
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 for (section in listOf("Playlists", "Recently played", "Recently added", "Favourites")) {
-                                    FilterChip(section !in prefs.hidden, {
+                                    GlassChip(section, section !in prefs.hidden) {
                                         update(sectionsKey, if (section in prefs.hidden) prefs.hidden - section else prefs.hidden + section)
-                                    }, { Text(section) })
+                                    }
                                 }
                             }
                         }
@@ -503,7 +502,7 @@ internal fun SettingsPage(
                 }
             }
         }
-        Button(onClick = openImports) { Text("Import sounds & view history") }
+        QuietButton(onClick = openImports, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Import sounds & view history") }
         
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             SectionLabel("Notifications")
@@ -555,7 +554,7 @@ internal fun SettingsPage(
                             modifier = Modifier.padding(top = 2.dp),
                         )
                     }
-                    OutlinedButton(
+                    QuietButton(
                         onClick = {
                             scope.launch {
                                 withContext(Dispatchers.IO) {
@@ -586,11 +585,12 @@ internal fun SettingsPage(
                 androidx.compose.foundation.Image(
                     androidx.compose.ui.res.painterResource(com.tronix.app.R.drawable.tronix_icon),
                     null, Modifier.size(76.dp).clip(RoundedCornerShape(21.dp)))
-                Text("Sonicove 0.9.0", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("Sonicove 0.9.1", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("Offline sound library", color = Muted, fontSize = 13.sp)
             }
         SectionLabel("What’s new")
         for ((version, notes) in listOf(
+            "0.9.1" to "One glass style across every screen, simpler imports and an editor that matches the player. Fixes deleted sounds coming back and choosing playlist covers. Backups now keep your settings and covers.",
             "0.9.0" to "Refined Liquid and Frosted Glass, smoother navigation, more fluid artwork and player transitions, and better layouts on smaller screens.",
             "0.8.8" to "Smoother player and tab transitions, refined glass, more room for large text and a queue that follows shuffle.",
             "0.8.7" to "A smoother opening animation while your library loads.",
@@ -604,7 +604,7 @@ internal fun SettingsPage(
             "0.6.1" to "Tronix became Sonicove with a new wave and sun icon.",
             "0.6.0" to "Animated ambient glow and more ways to customize Home and playback.",
         )) {
-            var expanded by rememberSaveable(version) { mutableStateOf(version == "0.9.0") }
+            var expanded by rememberSaveable(version) { mutableStateOf(version == "0.9.1") }
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -677,24 +677,13 @@ private fun ToggleRow(
         leadingContent = { Box(Modifier.graphicsLayer { scaleX = scale; scaleY = scale }) { IconBadge(icon, iconColor) } },
         headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
         supportingContent = { Text(subtitle, color = Muted, fontSize = 12.sp) },
-        trailingContent = { Switch(checked = checked, enabled = enabled, onCheckedChange = null,
-            modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
-            thumbContent = if (checked) { { Icon(Icons.Rounded.Check, null, Modifier.size(15.dp)) } } else null) },
+        trailingContent = { GlassSwitch(checked, enabled) },
     )
 }
 
 private fun dirSize(dir: File): Long {
     if (!dir.exists()) return 0L
     return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-}
-
-private fun sectionColor(page: String) = when (page) {
-    "Appearance" -> Color(0xFFCBABFF)
-    "Playback" -> Color(0xFFFFB88E)
-    "Library" -> Color(0xFF8FE5C4)
-    "Downloads & imports" -> Color(0xFF91CCFF)
-    "Storage & backup" -> Color(0xFFFFD483)
-    else -> Color(0xFFFFA9C4)
 }
 
 @Composable

@@ -1,5 +1,14 @@
 # Changes
 
+## Sonicove 0.9.1 preview
+
+- Uses one glass surface, one accent color and one row style across Import, the editor, Playlists, Queue, selection, sheets, dialogs and Settings. Sliders, switches, chips, text fields and messages are the app's own.
+- Imports stay in one compact row from waiting to finished. Import history can be cleared, with Undo.
+- Deleting a second sound no longer brings the first one back. Choose cover works from a playlist's menu.
+- Backups include all appearance and playback settings and custom playlist covers, and finish if you leave the page. Older backups still restore.
+- TikTok errors say what went wrong, such as a blocked connection or a private video.
+- Now Playing controls stay in place between short and long titles. Status bar icons stay visible over sheets when the phone uses a light theme.
+
 ## Sonicove 0.9.0 preview
 
 - Liquid Glass picks up a moving reflection and a brighter rim. Frosted Glass has softer diffusion and finer grain. The dock stays inside the app as it slides away.

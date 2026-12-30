@@ -29,7 +29,7 @@ import java.util.Locale
 import kotlinx.coroutines.*
 
 val Violet = Color(0xFFD6C8FF)
-val Panel = Color(0xFF191722)
+val Panel = Color(0xFF17161B)
 val PanelGlass = Color(0xCC211E2D)
 val Muted = Color(0xFFA9A5B8)
 val Obsidian = Color(0xFF0C0B10)
@@ -96,33 +96,14 @@ internal fun GlassCard(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(radius)
+    // The dock's recipe without its blur: light on the background, never a colour of its own.
     val fill = Brush.verticalGradient(
-        if (highlighted) {
-            listOf(
-                Color(0xFF312B42).copy(alpha = .86f),
-                Color(0xFF211D2D).copy(alpha = .82f),
-            )
-        } else {
-            listOf(
-                Color(0xFF24212E).copy(alpha = .72f),
-                Color(0xFF191722).copy(alpha = .72f),
-            )
-        }
+        if (highlighted) listOf(accent.copy(.22f), accent.copy(.12f))
+        else listOf(Color.White.copy(.095f), Color.White.copy(.05f))
     )
     val border = Brush.linearGradient(
-        if (highlighted) {
-            listOf(
-                Color.White.copy(alpha = .24f),
-                accent.copy(alpha = .32f),
-                Color.White.copy(alpha = .08f),
-            )
-        } else {
-            listOf(
-                Color.White.copy(alpha = .14f),
-                Color.White.copy(alpha = .05f),
-                accent.copy(alpha = .10f),
-            )
-        }
+        if (highlighted) listOf(Color.White.copy(.34f), accent.copy(.32f), Color.White.copy(.12f))
+        else listOf(Color.White.copy(.28f), Color.White.copy(.07f), Color.White.copy(.15f))
     )
     Box(
         modifier

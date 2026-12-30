@@ -234,12 +234,16 @@ internal fun PlayerChrome(
                     dragging = false
                     val velocity = releaseSpeed
                     releaseSpeed = 0f
-                    if (morph || returning) expansion.animateTo(
-                        target,
-                        spring(dampingRatio = if (frosted) .96f else .87f, stiffness = if (frosted) 330f else 365f, visibilityThreshold = .001f),
-                        initialVelocity = velocity,
-                    )
-                    else expansion.snapTo(target)
+                    if (morph || returning) {
+                        // Opening builds the whole player page in one long frame. Let it pass before
+                        // the spring's clock starts, or the slide skips ahead by that much.
+                        if (expanded && expansion.value < .45f) repeat(2) { withFrameNanos { } }
+                        expansion.animateTo(
+                            target,
+                            spring(dampingRatio = if (frosted) .96f else .87f, stiffness = if (frosted) 330f else 365f, visibilityThreshold = .001f),
+                            initialVelocity = velocity,
+                        )
+                    } else expansion.snapTo(target)
                     returning = false
                 }
             }

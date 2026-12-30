@@ -1,5 +1,13 @@
 # Acceptance tests
 
+## Sonicove 0.9.1 preview
+
+- All 12 JVM tests passed. Android lint reported 0 errors and 37 warnings, 15 of them notices about newer dependency or plugin versions. Verified the optimized APK as 0.9.1 (22), with ARM64 and x86_64 libraries, an intact ZIP, the same permissions and the same signing certificate as the published 0.9.0.
+- All 25 Android 15 x86_64 debug instrumentation checks passed in one run starting from cleared app data. Only the version number and release notes changed afterwards. These include soundtrack preservation, repeat, backup and native extractor startup. In an earlier run on a populated library, `selectingSoundsKeepsContextAndPlaylistPickerAppendsInOrder` and `libraryClearsPlayerAndLongTrackKeepsControls` failed. Both passed on cleared data. No live TikTok import was attempted.
+- The visual pass found that quick search from Library could lift the search bar about 655 px too high and hide the results until the keyboard closed. The published 0.9.0 did not do this in four tries. The main activity now declares `adjustResize`. A new check failed before the change and passed after it.
+- Installed the optimized APK over 0.9.0 with a populated library, then checked a cold start, search, playback, Now Playing and the editor without a crash. Compared Import, Playlists, Queue and the editor with 0.9.0, and checked the other pages, sheets, dialogs and both glass styles. Checked Home, Now Playing, the editor and Queue at 320 × 640 with 130% text.
+- Player opening, paused, five openings per run, alternating builds on an emulator with host graphics. Longest app-side frame: 167 and 158 ms on 0.9.0, 155 and 26 ms on the new build. This does not establish a speedup. The first opening can still drop frames. Physical phones and older Android versions were not tested.
+
 ## Sonicove 0.9.0 preview
 
 - All 8 JVM tests passed. Android lint reported 0 errors and 22 warnings. Verified the optimized APK as 0.9.0 (21), ARM64 and x86_64, with an intact ZIP and the same signing certificate as 0.8.8.

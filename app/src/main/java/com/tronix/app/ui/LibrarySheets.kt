@@ -76,7 +76,7 @@ internal fun SoundActionsSheet(
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     play.forEach { action ->
-                        FilledTonalButton(onClick = { onAction(action.label) }, modifier = Modifier.weight(1f),
+                        QuietButton(onClick = { onAction(action.label) }, modifier = Modifier.weight(1f),
                             shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
                             contentPadding = PaddingValues(vertical = 10.dp, horizontal = 2.dp)) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -155,13 +155,8 @@ internal fun AddSoundsSheet(
                 }
                 Action(Icons.Rounded.Close, "Close add sounds", click = onDismiss)
             }
-            OutlinedTextField(
-                query, { query = it },
-                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                label = { Text("Search library sounds") },
-                leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                singleLine = true,
-            )
+            GlassField(query, { query = it }, "Search library sounds", Modifier.padding(vertical = 12.dp),
+                leadingIcon = { Icon(Icons.Rounded.Search, null) })
             LazyColumn(Modifier.weight(1f)) {
                 if (matches.isEmpty()) {
                     item { Text(if (sounds.isEmpty()) "Your library is empty." else "No matching sounds.", color = Muted) }
@@ -169,22 +164,14 @@ internal fun AddSoundsSheet(
                 items(matches, key = { it.id }) { sound ->
                     val existing = sound.id in members
                     val checked = existing || sound.id in selected
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                            .toggleable(checked, enabled = !existing, role = Role.Checkbox) {
-                                selected = ArrayList(
-                                    if (it) selected + sound.id else selected - sound.id
-                                )
-                            }.padding(vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Cover(sound, Modifier.size(42.dp))
-                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text(sound.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(if (existing) "Already in playlist" else sound.artist.ifBlank { sound.source },
-                                color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Checkbox(checked, onCheckedChange = null, enabled = !existing)
+                    MediaRow(sound.title,
+                        if (existing) "Already in playlist" else sound.artist.ifBlank { sound.source },
+                        Modifier.toggleable(checked, enabled = !existing, role = Role.Checkbox) {
+                            selected = ArrayList(if (it) selected + sound.id else selected - sound.id)
+                        },
+                        titleLines = 2,
+                        cover = { Cover(sound, Modifier.size(48.dp)) }) {
+                        SelectMark(checked, enabled = !existing)
                     }
                 }
             }
@@ -194,6 +181,82 @@ internal fun AddSoundsSheet(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp).heightIn(min = 48.dp),
             ) {
                 Text(if (additions.isEmpty()) "Add selected" else "Add selected (${additions.size})")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ChooseCoverSheet(
+    sounds: List<Sound>,
+    chosen: String?,
+    onDismiss: () -> Unit,
+    onDevice: () -> Unit,
+    onChoose: (String?) -> Unit,
+) {
+    val covers = remember(sounds) { sounds.filter { it.art != null } }
+    GlassSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        LazyColumn(
+            Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+        ) {
+            item {
+                Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Choose cover", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    Action(Icons.Rounded.Close, "Close cover choices", click = onDismiss)
+                }
+                SheetAction(MenuAction("Choose image from device", Icons.Rounded.Image), { onDevice() })
+                if (chosen != null)
+                    SheetAction(MenuAction("Use automatic cover", Icons.Rounded.AutoAwesome), { onChoose(null) })
+            }
+            items(covers, key = { it.id }) { sound ->
+                MediaRow(sound.title, sound.artist.ifBlank { sound.source }, active = sound.id == chosen,
+                    onClick = { onChoose(sound.id) }, cover = { Cover(sound, Modifier.size(48.dp)) }) {
+                    if (sound.id == chosen)
+                        Icon(Icons.Rounded.Check, "Current cover", tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PlaylistPickerSheet(
+    playlists: List<com.tronix.app.data.Playlist>,
+    covers: Map<String, List<String>>,
+    counts: Map<String, Int>,
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit,
+    onCreate: (String) -> Unit,
+) {
+    var name by rememberSaveable { mutableStateOf("") }
+    GlassSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        LazyColumn(
+            Modifier.fillMaxWidth().imePadding(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+        ) {
+            item {
+                Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Add to playlist", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    Action(Icons.Rounded.Close, "Close playlists", click = onDismiss)
+                }
+            }
+            item {
+                GlassField(name, { name = it }, "New playlist name", Modifier.padding(vertical = 8.dp),
+                    trailingIcon = {
+                        TextButton(enabled = name.isNotBlank(), onClick = { onCreate(name.trim()) }) { Text("Create") }
+                    })
+            }
+            items(playlists, key = { it.id }) { list ->
+                CollectionRow(list.name, counts[list.id] ?: 0, false, covers[list.id].orEmpty()) { onPick(list.id) }
             }
         }
     }

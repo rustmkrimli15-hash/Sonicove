@@ -35,17 +35,17 @@ internal fun AudioOptions(app: Tronix, prefs: TronixPrefs) {
         AppearanceChoices("Crossfade · ordered playback", listOf(0,2,4,6), prefs.fade,
             { if (it == 0) "Off" else "$it s" }) { save(fadeKey, it) }
     }
-    Spacer(Modifier.height(4.dp))
+    Spacer(Modifier.height(12.dp))
     SettingsGroup {
         Label("Equalizer")
         var levels by remember(prefs.eq) {
             mutableStateOf(prefs.eq.split(",").mapNotNull { it.toIntOrNull() }.takeIf { it.size == 5 } ?: List(5) { 0 })
         }
         val presets = listOf("Flat:0,0,0,0,0","Bass:5,3,0,0,0","Voice:-2,0,3,2,0") + prefs.presets.sorted()
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             presets.forEach { preset ->
                 val value = preset.substringAfter(':')
-                FilterChip(value == levels.joinToString(","), { save(eqKey, value) }, { Text(preset.substringBefore(':')) })
+                GlassChip(preset.substringBefore(':'), value == levels.joinToString(",")) { save(eqKey, value) }
             }
         }
         val accent = MaterialTheme.colorScheme.primary
@@ -54,8 +54,6 @@ internal fun AudioOptions(app: Tronix, prefs: TronixPrefs) {
                 Text(hz, Modifier.widthIn(min = 58.dp), fontSize = 13.sp)
                 ToneSlider(levels[i].toFloat(), { v -> levels = levels.toMutableList().apply { set(i, Math.round(v)) } },
                     Modifier.weight(1f).semantics { contentDescription = hz }, valueRange = -10f..10f, steps = 19,
-                    colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent.copy(.78f),
-                        inactiveTrackColor = Color.White.copy(.12f), activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent),
                     onValueChangeFinished = { save(eqKey, levels.joinToString(",")) })
                 Text("${levels[i]} dB", Modifier.widthIn(min = 50.dp), fontSize = 12.sp,
                     textAlign = androidx.compose.ui.text.style.TextAlign.End, color = if (levels[i] == 0) Muted else accent)
@@ -63,8 +61,8 @@ internal fun AudioOptions(app: Tronix, prefs: TronixPrefs) {
         }
         HorizontalDivider(color = Color.White.copy(.09f))
         var name by remember { mutableStateOf("") }
-        OutlinedTextField(name, { name = it.replace(":", "").take(24) }, singleLine = true, label = { Text("Preset name") })
-        TextButton(enabled = name.isNotBlank(), onClick = {
+        GlassField(name, { name = it.replace(":", "").take(24) }, "Preset name")
+        QuietButton(enabled = name.isNotBlank(), onClick = {
             save(presetsKey, prefs.presets.filterNot { it.substringBefore(':') == name.trim() }.toSet() +
                 (name.trim()+":"+levels.joinToString(",")))
             name = ""

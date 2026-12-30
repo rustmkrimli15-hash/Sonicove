@@ -3,11 +3,13 @@ package com.tronix.app
 import android.content.*
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.datastore.preferences.core.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.tronix.app.data.*
 import com.tronix.app.media.*
 import com.tronix.app.service.item
+import com.tronix.app.ui.*
 import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -258,6 +260,76 @@ class FoundationTest {
         }
         assertTrue(runCatching { backup.restore(uri, true) {} }.isFailure)
         assertEquals(s.checksum, Audio.checksum(File(app.filesDir, dao.get(s.id)!!.file)))
+    }
+
+    @Test
+    fun backupRestoresSettingsAndPlaylistCovers() = runBlocking {
+        val s = load("pulse.mp3")
+        val chosen = Playlist(java.util.UUID.randomUUID().toString(), "Chosen cover").also { dao.add(it) }
+        val custom = Playlist(java.util.UUID.randomUUID().toString(), "Custom cover").also { dao.add(it) }
+        val covers = stringSetPreferencesKey("playlistArtwork")
+        val image = File(app.filesDir, "playlist-covers/${java.util.UUID.randomUUID()}.jpg")
+        image.parentFile!!.mkdirs()
+        val picture = File(app.filesDir, s.art!!).readBytes()
+        image.writeBytes(picture)
+        val old = app.settings.data.first()
+        val uri = app.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "settings.tronixbackup")
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/zip")
+        })!!
+        created += uri
+        try {
+            app.settings.edit {
+                it[seekStepKey] = 30
+                it[accentThemeKey] = "Rose"
+                it[eqKey] = "5,3,0,0,0"
+                it[presetsKey] = setOf("Mine:1,2,3,4,5")
+                it[glowLevelKey] = 1.35f
+                it[confirmDeleteKey] = false
+                it[timerKey] = 123L
+                it[covers] = setOf("${chosen.id}:${s.id}", "${custom.id}:${image.relativeTo(app.filesDir).path}")
+            }
+            Backup(app).write(uri) {}
+            app.settings.edit { it.clear(); it[seekStepKey] = 5; it[showFileSizeKey] = true }
+            image.delete()
+            Backup(app).restore(uri, true) {}
+            val now = app.settings.data.first()
+            assertEquals(30, now[seekStepKey])
+            assertEquals("Rose", now[accentThemeKey])
+            assertEquals("5,3,0,0,0", now[eqKey])
+            assertEquals(setOf("Mine:1,2,3,4,5"), now[presetsKey])
+            assertEquals(1.35f, now[glowLevelKey])
+            assertEquals(false, now[confirmDeleteKey])
+            assertNull("Settings the backup left at default are reset", now[showFileSizeKey])
+            assertNull("A running sleep timer is not a preference", now[timerKey])
+            val restored = now[covers].orEmpty().associate { it.substringBefore(':') to it.substringAfter(':') }
+            assertEquals(s.id, restored[chosen.id])
+            assertArrayEquals(picture, File(app.filesDir, restored.getValue(custom.id)).readBytes())
+        } finally {
+            app.settings.edit { it.clear(); it += old }
+            dao.remove(chosen)
+            dao.remove(custom)
+            File(app.filesDir, "playlist-covers").deleteRecursively()
+        }
+    }
+
+    @Test
+    fun backupFinishesAfterItsScreenCloses() = runBlocking {
+        load("pulse.mp3")
+        val uri = app.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "background.tronixbackup")
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/zip")
+        })!!
+        created += uri
+        val activity = inst.startActivitySync(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        withContext(Dispatchers.Main) {
+            app.backup.write(uri)
+            assertTrue(app.backup.running.value)
+            activity.finish()
+        }
+        withTimeout(20000) { app.backup.running.first { !it } }
+        assertEquals("Backup saved", app.backup.status.value)
+        Backup(app).restore(uri, false) {}
     }
 
     @Test

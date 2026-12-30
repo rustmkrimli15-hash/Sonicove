@@ -89,17 +89,7 @@ class TikTokProvider(private val context: Context) : MediaExtractorProvider {
                 )
             }
         } catch (e: Exception) {
-            val msg = e.message.orEmpty().lowercase()
-            error(
-                when {
-                    "private" in msg || "login" in msg || "not available" in msg ->
-                        "TikTok restricted access. Select a local video you can save."
-                    "network" in msg || "timed out" in msg || "resolve" in msg ->
-                        "TikTok could not be reached. Check connectivity and retry."
-                    else ->
-                        "The extractor could not retrieve this video. Retry or select a locally saved video."
-                }
-            )
+            error(TikTok.failure(e.message.orEmpty()))
         }
         val info = runCatching { JSONObject(File(dir, "source.info.json").readText()) }.getOrNull()
         val media =

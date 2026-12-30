@@ -65,6 +65,16 @@ internal val showCodecBadgeKey = booleanPreferencesKey("showCodecBadge")
 internal val showFileSizeKey = booleanPreferencesKey("showFileSize")
 internal val confirmDeleteKey = booleanPreferencesKey("confirmDelete")
 
+internal val playlistArtworkKey = stringSetPreferencesKey("playlistArtwork")
+
+/** Choices that belong in a backup. A running sleep timer is a moment, not a preference. */
+internal val portableSettings: Map<String, Preferences.Key<*>> = listOf(
+    amoledKey, dynamicKey, motionKey, glassStyleKey, transparencyKey, glassKey, densityKey, accentThemeKey,
+    glowLevelKey, glowPeriodKey, driftKey, nameKey, sectionsKey, fadeKey, eqKey, presetsKey, ambientGlowKey,
+    coverStyleKey, skipSilenceKey, defaultSpeedKey, seekStepKey, remainingTimeKey, keepScreenOnKey,
+    resumePositionKey, defaultSortKey, defaultGridKey, showCodecBadgeKey, showFileSizeKey, confirmDeleteKey,
+).associateBy { it.name }
+
 internal enum class GlassStyle(val label: String) {
     Liquid("Liquid Glass"), Frosted("Frosted Glass"),
 }
@@ -173,40 +183,7 @@ internal fun <T> AppearanceChoices(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             choices.forEach { choice ->
-                val active = choice == selected
-                val selectedColor by androidx.compose.animation.animateColorAsState(
-                    if (active) accent.copy(.26f) else Color.White.copy(.06f),
-                    if (LocalMotion.current) androidx.compose.animation.core.tween(210) else snap(),
-                    label = "Option tint")
-                val emphasis = animateFloatAsState(if (active) 1f else .97f,
-                    if (LocalMotion.current) spring(.6f, 550f) else snap(), label = "Option scale")
-                FilterChip(
-                    modifier = Modifier.graphicsLayer { scaleX = emphasis.value; scaleY = scaleX },
-                    selected = active,
-                    onClick = { onSelect(choice) },
-                    label = {
-                        Text(
-                            label(choice),
-                            fontSize = 13.sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                        )
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = selectedColor,
-                        labelColor = Color.White.copy(alpha = .82f),
-                        selectedContainerColor = selectedColor,
-                        selectedLabelColor = accent,
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = active,
-                        borderColor = Color.White.copy(alpha = .10f),
-                        selectedBorderColor = accent.copy(alpha = .48f),
-                        borderWidth = Dp.Hairline,
-                        selectedBorderWidth = Dp.Hairline,
-                    ),
-                )
+                GlassChip(label(choice), choice == selected) { onSelect(choice) }
             }
         }
     }

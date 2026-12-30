@@ -374,19 +374,7 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Label("Sound editor", accent)
                     Spacer(Modifier.weight(1f))
-                    Surface(
-                        color = Panel,
-                        shape = CircleShape,
-                        border = BorderStroke(Dp.Hairline, Color.White.copy(alpha = .12f)),
-                    ) {
-                        Text(
-                            "${time(sound.duration)} · ${sound.codecLabel()}",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Muted,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
-                    }
+                    Text("${time(sound.duration)} · ${sound.codecLabel()}", fontSize = 12.sp, color = Muted)
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -413,18 +401,12 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
 
             if (!keyboard && height >= with(density) { 540.dp.roundToPx() } &&
                 (tab == 0 || (tab == 1 && height >= with(density) { 720.dp.roundToPx() }))) {
-                Surface(
-                    color = Panel,
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(Dp.Hairline, Color.White.copy(alpha = .09f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.padding(9.dp)) {
+                run {
+                    Column(Modifier.padding(vertical = 6.dp)) {
                         Box(
                             Modifier.fillMaxWidth()
                                 .height(waveformHeight)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color.Black.copy(alpha = .28f)),
+                                .clip(RoundedCornerShape(14.dp)),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (peaks == null) {
@@ -574,14 +556,14 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (tab == 0) {
                         if (sound.duration > 1 && (peaks == null || height < with(density) { 540.dp.roundToPx() })) {
-                            RangeSlider(
+                            ToneRangeSlider(
                                 value =
                                     start.coerceIn(0, sound.duration).toFloat()..end.coerceIn(
                                             start.coerceIn(0, sound.duration),
                                             sound.duration,
                                         )
                                         .toFloat(),
-                                onValueChange = {
+                                change = {
                                     stopPreview()
                                     from = trimTime(it.start.toLong())
                                     to = trimTime(it.endInclusive.toLong())
@@ -590,26 +572,22 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedTextField(
+                            GlassField(
                                 from,
                                 {
                                     stopPreview()
                                     from = it
                                 },
-                                label = { Text("Start") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                "Start",
                                 modifier = Modifier.weight(1f),
                             )
-                            OutlinedTextField(
+                            GlassField(
                                 to,
                                 {
                                     stopPreview()
                                     to = it
                                 },
-                                label = { Text("End") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                "End",
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -618,7 +596,7 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            FilledTonalButton(
+                            QuietButton(
                                 enabled = valid && player != null,
                                 onClick = { if (loop) stopPreview() else preview(true) },
                                 shape = CircleShape,
@@ -635,15 +613,14 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                             var loopMenu by remember { mutableStateOf(false) }
                             Box {
                                 val loopText = if (loopCountOption < 0) "∞" else "${loopCountOption}×"
-                                OutlinedButton(
+                                QuietButton(
                                     onClick = { loopMenu = true },
                                     shape = CircleShape,
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                 ) {
                                     Text("Repeat: $loopText")
                                 }
-                                DropdownMenu(loopMenu, { loopMenu = false }, containerColor = panelTint(),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) {
+                                GlassMenu(loopMenu, { loopMenu = false }) {
                                     listOf(
                                             -1 to "Infinite",
                                             1 to "1 time",
@@ -664,7 +641,7 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                                         }
                                 }
                             }
-                            OutlinedButton(
+                            QuietButton(
                                 onClick = {
                                     stopPreview()
                                     from = trimTime(0)
@@ -686,12 +663,7 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                             else if (needsRender) render("Preview") else preview(false)
                         }
                         // Grouped audio controls card
-                        Surface(
-                            color = Panel,
-                            shape = RoundedCornerShape(20.dp),
-                            border = BorderStroke(Dp.Hairline, Color.White.copy(alpha = .08f)),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
+                        GlassCard(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Label("Audio controls")
@@ -704,12 +676,12 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                                     }
                                 }
                                 Spacer(Modifier.height(4.dp))
-                                ValueSlider("Speed", "%.2f×".format(speed), speed, .5f..2f, "Live") {
+                                ValueSlider("Speed", "%.2f×".format(speed), speed, .5f..2f, neutral = 1f) {
                                     activePreset = "Custom"
                                     speed = it
                                     adjustLive()
                                 }
-                                ValueSlider("Pitch", "%+.1f st".format(pitch), pitch, -12f..12f, "Live") {
+                                ValueSlider("Pitch", "%+.1f st".format(pitch), pitch, -12f..12f) {
                                     activePreset = "Custom"
                                     pitch = it
                                     adjustLive()
@@ -821,25 +793,19 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                                 val dao = app.db.library()
                                 val presets by remember { dao.presets() }.collectAsState(emptyList())
                                 var presetName by rememberSaveable { mutableStateOf("") }
-                                Surface(
-                                    color = Panel,
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                                ) {
+                                GlassCard(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            OutlinedTextField(
+                                            GlassField(
                                                 presetName,
                                                 { presetName = it },
-                                                label = { Text("Custom preset name") },
-                                                singleLine = true,
-                                                shape = RoundedCornerShape(14.dp),
+                                                "Custom preset name",
                                                 modifier = Modifier.weight(1f),
                                             )
-                                            FilledTonalButton(
+                                            QuietButton(
                                                 enabled = presetName.isNotBlank(),
                                                 onClick = {
                                                     val p = Preset(
@@ -895,60 +861,36 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                     }
                     if (tab == 2) {
                         // Export card
-                        Surface(
-                            color = Panel,
-                            shape = RoundedCornerShape(20.dp),
-                            border = BorderStroke(Dp.Hairline, Color.White.copy(alpha = .08f)),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
+                        GlassCard(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Label("Format and destination")
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     listOf("m4a", "wav", "mp3").forEach {
-                                        FilterChip(
-                                            selected = format == it,
-                                            onClick = { format = it },
-                                            label = { Text(it.uppercase()) },
-                                            shape = CircleShape,
-                                        )
+                                        GlassChip(it.uppercase(), format == it) { format = it }
                                     }
                                 }
                                 if (format != "wav") {
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         listOf(128, 192, 256).forEach {
-                                            FilterChip(
-                                                selected = quality == it,
-                                                onClick = { quality = it },
-                                                label = { Text("$it kb/s") },
-                                                shape = CircleShape,
-                                            )
+                                            GlassChip("$it kb/s", quality == it) { quality = it }
                                         }
                                     }
                                 }
-                                OutlinedTextField(
+                                GlassField(
                                     outputTitle,
                                     { outputTitle = it },
-                                    label = { Text("Export title") },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
+                                    "Export title",
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                OutlinedTextField(
+                                GlassField(
                                     outputArtist,
                                     { outputArtist = it },
-                                    label = { Text("Export artist") },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
+                                    "Export artist",
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     listOf("Library", "Device", "Share").forEach {
-                                        FilterChip(
-                                            selected = destination == it,
-                                            onClick = { destination = it },
-                                            label = { Text(it) },
-                                            shape = CircleShape,
-                                        )
+                                        GlassChip(it, destination == it) { destination = it }
                                     }
                                 }
                             }
@@ -959,19 +901,11 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
             }
         }
         // Sticky bottom action bar so Preview / Save are always within reach.
-        Surface(
-            color = panelTint().copy(alpha = .97f),
-            tonalElevation = 4.dp,
-            border = BorderStroke(Dp.Hairline, Color.White.copy(alpha = .10f)),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+        Box(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp).fillMaxWidth().panelGlass()) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                 if (job != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        LinearProgressIndicator(
-                            progress = { (progress ?: 0) / 100f },
-                            modifier = Modifier.weight(1f),
-                        )
+                        GlassProgress((progress ?: 0) / 100f, Modifier.weight(1f))
                         Spacer(Modifier.width(8.dp))
                         TextButton(onClick = { job?.cancel() }) { Text("Cancel") }
                     }
@@ -989,7 +923,7 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                 if (!keyboard) Text("Output · $destination · ${format.uppercase()}", color = Muted,
                     fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
+                    QuietButton(
                         enabled = valid && player != null && job == null,
                         onClick = {
                             when {
@@ -1033,58 +967,4 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
             }
         }
     }
-}
-
-@Composable
-private fun ValueSlider(
-    name: String,
-    display: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    badge: String? = null,
-    change: (Float) -> Unit,
-) {
-    val tint = when (name) {
-        "Speed" -> Color(0xFF85E9DC)
-        "Pitch" -> Color(0xFFB4BCFF)
-        "Bass" -> Color(0xFFFFAE8F)
-        "Gain" -> Color(0xFFFFD58A)
-        "Reverb" -> Color(0xFFEDA9E5)
-        else -> Color(0xFF9FCFFF)
-    }
-    val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    val dragging by source.collectIsDraggedAsState()
-    val active = pressed || dragging
-    val changed = value != if (name == "Speed") 1f else 0f
-    val amount by animateFloatAsState(if (active) 1f else 0f,
-        if (LocalMotion.current) spring(dampingRatio = .79f, stiffness = 540f) else snap(),
-        label = "Value bubble")
-    val fraction = ((value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
-    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 30.dp), contentAlignment = Alignment.CenterStart) {
-        Row(Modifier.graphicsLayer { alpha = 1f - amount }, verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(7.dp).background(if (changed) tint else Muted.copy(.42f), CircleShape))
-            Spacer(Modifier.width(8.dp))
-            Text(name, fontWeight = FontWeight.Medium, color = if (changed) tint else LocalContentColor.current)
-            if (badge != null) Text(badge, Modifier.padding(start = 8.dp), color = tint,
-                fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-        }
-        val bubble = 84.dp
-        val span = (maxWidth - bubble).coerceAtLeast(0.dp)
-        val end = (maxWidth * fraction - bubble / 2).coerceIn(0.dp, span)
-        Box(Modifier.width(bubble).offset { IntOffset((span + (end - span) * amount).roundToPx(), 0) }
-            .graphicsLayer {
-                translationY = 2.dp.toPx() * amount
-                scaleX = 1f + .06f * amount
-                scaleY = scaleX
-            }
-            .background(tint.copy(.10f + .17f * amount), CircleShape)
-            .padding(vertical = 3.dp), contentAlignment = Alignment.Center) {
-            Text(display, color = tint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                maxLines = 1, modifier = Modifier.graphicsLayer { translationY = -3.dp.toPx() * amount })
-        }
-    }
-    ToneSlider(value, change, valueRange = range, interactionSource = source, tint = tint,
-        modifier = Modifier.semantics { contentDescription = name },
-        colors = SliderDefaults.colors(thumbColor = tint, activeTrackColor = tint, inactiveTrackColor = tint.copy(.17f)))
 }
