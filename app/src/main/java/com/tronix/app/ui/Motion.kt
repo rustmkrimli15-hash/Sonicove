@@ -59,26 +59,39 @@ internal fun Modifier.reveal(order: Int = 0, lift: Int = 12): Modifier {
     }
 }
 
+internal val LocalGlowPhase = staticCompositionLocalOf<State<Float>> { mutableFloatStateOf(0f) }
+
+// One clock for the page and its glass, sampled only while drawing. Carry the
+// phase through track changes, pause and resume without restarting an orbit.
+@Composable
+internal fun rememberGlowPhase(enabled: Boolean, playing: Boolean, period: Int): State<Float> {
+    val phase = remember { mutableFloatStateOf(0f) }
+    val speed = animateFloatAsState(if (playing) 1f else .30f,
+        if (enabled) tween(1050) else snap(), label = "Ambient drift speed")
+    LaunchedEffect(enabled, period) {
+        if (!enabled) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        val rate = (2 * PI / period.coerceAtLeast(1)).toFloat()
+        while (true) {
+            val now = withFrameNanos { it }
+            val dt = (now - last).coerceAtMost(80_000_000L) / 1_000_000f
+            phase.floatValue = (phase.floatValue + dt * rate * speed.value) % (6 * PI).toFloat()
+            last = now
+        }
+    }
+    return phase
+}
+
 @Composable
 internal fun AmbientLight(
     color: Color,
     strength: Float,
     animate: Boolean,
-    period: Int,
     playing: Boolean,
     companion: Color = LocalCompanionColor.current.value,
 ) {
     val detail = LocalDetailColor.current.value
-    val orbit = remember { mutableFloatStateOf(0f) }
-    if (animate) LaunchedEffect(playing, period) {
-        var last = withFrameNanos { it }
-        val rate = (PI * 2 / period * if (playing) 1.0 else .36).toFloat()
-        while (true) {
-            val now = withFrameNanos { it }
-            orbit.floatValue = (orbit.floatValue + (now - last).coerceAtMost(64_000_000L) / 1_000_000f * rate) % (6 * PI).toFloat()
-            last = now
-        }
-    }
+    val orbit = LocalGlowPhase.current
     val energy = animateFloatAsState(if (playing) 1f else 0f,
         if (animate) tween(700) else snap(), label = "Playback glow")
     Box(Modifier.fillMaxSize().graphicsLayer().drawWithCache {
@@ -90,8 +103,9 @@ internal fun AmbientLight(
         val secondary = wash(companion)
         val mixed = wash(detail)
         onDrawBehind {
-            val t = orbit.floatValue
-            val pulse = if (animate) energy.value * (.08f + .055f * sin(t * 2f) + .025f * cos(t * 3f)) else 0f
+            val t = if (animate) orbit.value else 0f
+            val swell = sin(t * 2f + .48f * sin(t * 2 / 3))
+            val pulse = if (animate) .035f * swell + energy.value * (.07f + .055f * swell) else 0f
             val light = (strength * (1f + pulse)).coerceIn(0f, 1.55f)
             fun pool(brush: Brush, x: Float, y: Float, alpha: Float) {
                 translate(x * size.width, y * size.height) {
@@ -99,9 +113,11 @@ internal fun AmbientLight(
                 }
             }
             if (animate) {
-                pool(primary, .46f + .34f * cos(t) + .08f * sin(t * 2 / 3), .20f + .20f * sin(t), .35f)
-                pool(secondary, .53f + .40f * sin(t * 2 / 3), .75f + .22f * cos(t + .7f), .29f)
-                pool(mixed, .5f + .47f * sin(t * 4 / 3 + .8f), .48f + .25f * cos(t), .17f)
+                val drift = t + .22f * sin(t * 2 / 3)
+                val flow = .34f * cos(drift) + .085f * sin(t * 2 / 3)
+                pool(primary, .49f + flow, .23f + .19f * sin(drift), .36f)
+                pool(secondary, .52f - flow * .84f, .73f + .18f * cos(drift + .7f), .31f)
+                pool(mixed, .5f + .39f * sin(t * 4 / 3 + .8f), .49f + .22f * cos(drift), .18f)
             } else {
                 pool(primary, .17f, .06f, .22f)
                 pool(secondary, .88f, .79f, .17f)
@@ -138,13 +154,13 @@ internal fun PlaybackWave(
     // Bin samples once per width or track, not once per display frame.
     Box(Modifier.fillMaxWidth().height(42.dp).graphicsLayer().drawWithCache {
         val halo = Brush.radialGradient(listOf(accent.copy(.48f), accent.copy(0f)), Offset.Zero, 23.dp.toPx())
-        val count = (size.width / 3.6.dp.toPx()).toInt().coerceAtLeast(1)
+        val count = (size.width / 4.dp.toPx()).toInt().coerceAtLeast(1)
         val heights = FloatArray(count) { i ->
             val from = i * samples.size / count
             val end = ((i + 1) * samples.size / count).coerceAtLeast(from + 1)
             var peak = 0f
             for (j in from until end) peak = max(peak, samples[j])
-            if (samples.size == 1) 2.dp.toPx() else size.height * .5f * sqrt(peak.coerceIn(.08f, 1f))
+            if (samples.size <= 1) 2.dp.toPx() else size.height * .47f * sqrt(peak.coerceIn(.032f, 1f))
         }
         val played = Array(count) { lerp(companion, accent, it.toFloat() / count) }
         onDrawBehind {
@@ -153,15 +169,16 @@ internal fun PlaybackWave(
             val head = (size.width - 4.dp.toPx()).coerceAtLeast(0f) * smooth.value + 2.dp.toPx()
             for (i in 0 until count) {
                 val x = (i + .5f) * size.width / count
-                val proximity = (1f - abs(x - head) / 16.dp.toPx()).coerceAtLeast(0f)
+                val proximity = (1f - abs(x - head) / 23.dp.toPx()).coerceAtLeast(0f)
                 val base = 2.dp.toPx()
-                val h = base + (heights[i] * (.85f + .14f * proximity) - base) * entrance.value
+                val h = base + (heights[i] * (.82f + .23f * proximity) - base) * entrance.value
                 val tint = if (x <= head) played[i] else Color.White.copy(.40f)
                 drawLine(lerp(tint, Color.White, proximity * .45f),
-                    Offset(x, center.y - h), Offset(x, center.y + h), 2.1.dp.toPx(), StrokeCap.Round)
+                    Offset(x, center.y - h), Offset(x, center.y + h), 2.45.dp.toPx(), StrokeCap.Round)
             }
             drawLine(Color.White, Offset(head, 2.dp.toPx()), Offset(head, size.height - 2.dp.toPx()),
                 3.dp.toPx(), StrokeCap.Round)
+            drawCircle(Color.White, 2.6.dp.toPx(), Offset(head, center.y))
             if (scrubbing) {
                 drawCircle(accent.copy(.26f), 12.dp.toPx(), Offset(head, center.y))
                 drawCircle(Color.White, 6.dp.toPx(), Offset(head, center.y))

@@ -130,7 +130,8 @@ internal fun QueueActions(index: Int, last: Int, move: (Int) -> Unit, remove: ()
     var open by remember { mutableStateOf(false) }
     Box {
         Action(Icons.Rounded.MoreVert, "Queue actions") { open = true }
-        DropdownMenu(open, { open = false }) {
+        DropdownMenu(open, { open = false }, containerColor = panelTint(),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) {
             DropdownMenuItem(text = { Text("Move up") }, enabled = index > 0,
                 onClick = { open = false; move(index - 1) })
             DropdownMenuItem(text = { Text("Move down") }, enabled = index < last,

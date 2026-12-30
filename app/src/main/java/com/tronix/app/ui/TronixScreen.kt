@@ -174,7 +174,7 @@ fun TronixScreen(
     val themeAccent = if (dynamic) artwork?.tint ?: prefs.accentTheme.color else prefs.accentTheme.color
     val animatedAccent = androidx.compose.animation.animateColorAsState(
         themeAccent,
-        if (motion) androidx.compose.animation.core.tween(390) else androidx.compose.animation.core.snap(),
+        if (motion) androidx.compose.animation.core.tween(510) else androidx.compose.animation.core.snap(),
         label = "Artwork accent",
     )
     val playing = remember(revision, player) { player != null && !Util.shouldShowPlayButton(player) }
@@ -393,6 +393,8 @@ fun TronixScreen(
         LocalArtwork provides artwork,
         LocalDetailColor provides detail,
         LocalMotion provides motion,
+        LocalGlowPhase provides rememberGlowPhase(motion && prefs.drift && prefs.ambientGlow && !prefs.amoled,
+            playing, prefs.glowPeriod),
         LocalPlayingId provides current?.id?.takeIf { playing && page != "Player" },
         LocalCompanionColor provides companion,
     ) {
@@ -489,7 +491,8 @@ fun TronixScreen(
                         Box {
                             var menu by remember(collection) { mutableStateOf(false) }
                             Action(Icons.Rounded.MoreVert, "Playlist options") { menu = true }
-                            DropdownMenu(menu, { menu = false }) {
+                            DropdownMenu(menu, { menu = false }, containerColor = panelTint(),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) {
                                 listOf("Choose cover", "Rename playlist", "Delete playlist").forEach { option ->
                                     if (option == "Delete playlist") HorizontalDivider()
                                     DropdownMenuItem(text = {
@@ -518,12 +521,13 @@ fun TronixScreen(
                             val tabs = from >= 0 && to >= 0
                             val direction = if (if (tabs) to > from else to < 0) 1 else -1
                             val fromPlayer = targetState.startsWith("Editor:") || targetState == "Queue"
-                            val gap = if (fromPlayer) 0 else 98
-                            (fadeIn(tween(184, delayMillis = gap)) +
-                                androidx.compose.animation.slideInHorizontally(tween(282)) {
-                                    direction * it / if (tabs) 12 else 6
+                            val gap = if (fromPlayer) 0 else 24
+                            (fadeIn(tween(204, delayMillis = gap)) +
+                                androidx.compose.animation.slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) {
+                                    direction * it / if (tabs) 10 else 6
                                 }).togetherWith(if (fromPlayer) ExitTransition.None else
-                                fadeOut(tween(95, easing = FastOutSlowInEasing)))
+                                fadeOut(tween(174, easing = FastOutSlowInEasing)) +
+                                    androidx.compose.animation.slideOutHorizontally(tween(198)) { -direction * it / 16 })
                         } else {
                             EnterTransition.None togetherWith ExitTransition.None
                         }
@@ -625,7 +629,7 @@ fun TronixScreen(
                                     }
                                 } else {
                                     ReorderableQueue(queue, ::moveSlot) { i, m, grip ->
-                                        if (i == currentIndex) Label("Now playing")
+                                        if (i == currentIndex) Label("Now playing", accent)
                                         else if (i == nextIndex) Label("Up next")
                                         else if (i == 0 && currentIndex > 0) Label("Played")
                                         val isActive = i == currentIndex
@@ -640,7 +644,9 @@ fun TronixScreen(
                                             highlighted = isActive,
                                         ) {
                                             Row(
-                                                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                                                Modifier.fillMaxWidth()
+                                                    .background(if (isActive) accent.copy(.13f) else Color.Transparent)
+                                                    .padding(horizontal = 8.dp, vertical = if (isActive) 9.dp else 6.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 if (!isActive) {
@@ -659,7 +665,7 @@ fun TronixScreen(
                                                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                                                     Text(
                                                         m.mediaMetadata.title?.toString().orEmpty(),
-                                                        maxLines = 1,
+                                                        maxLines = if (isActive || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.1f) 2 else 1,
                                                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                                         fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                                                         color = if (isActive) Color.White else Color.White.copy(alpha = .92f),
@@ -1058,7 +1064,8 @@ fun TronixScreen(
             var description by remember(dialog) { mutableStateOf(s?.description.orEmpty()) }
             var tags by remember(dialog) { mutableStateOf(s?.tags.orEmpty()) }
             AlertDialog(
-                modifier = Modifier.reveal(lift = 16),
+                modifier = Modifier.reveal(lift = 16).panelGlass(),
+                containerColor = androidx.compose.ui.graphics.Color.Transparent,
                 onDismissRequest = { dialog = "" },
                 title = { Text(dialog) },
                 text = {
@@ -1174,7 +1181,8 @@ fun TronixScreen(
         }
         if (error.isNotBlank())
             AlertDialog(
-                modifier = Modifier.reveal(lift = 16),
+                modifier = Modifier.reveal(lift = 16).panelGlass(),
+                containerColor = androidx.compose.ui.graphics.Color.Transparent,
                 onDismissRequest = { error = "" },
                 text = { Text(error) },
                 confirmButton = { TextButton(onClick = { error = "" }) { Text("Close") } },

@@ -7,6 +7,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -186,9 +188,9 @@ internal fun ArtMosaic(art: List<String>, modifier: Modifier) {
     if (art.size == 1) {
         CoverPath(art.first(), modifier, radius = 0)
     } else {
-        Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(1.dp)) {
             for (column in 0..1) {
-                Column(Modifier.weight(if (art.size == 3 && column == 0) 1.45f else 1f),
+                Column(Modifier.weight(if (column == 0 && art.size >= 3) 1.35f else 1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     val paths = if (art.size == 3 && column == 0) listOf(art.first())
                         else if (art.size == 3) art.drop(1) else art.filterIndexed { i, _ -> i % 2 == column }
@@ -220,12 +222,12 @@ internal fun PlaylistHeader(name: String, covers: List<String>, count: Int, smar
     Box(Modifier.fillMaxWidth().reveal().padding(vertical = 8.dp).clip(RoundedCornerShape(24.dp))
         .background(Brush.linearGradient(listOf(accent.copy(.3f), Panel)))) {
         if (covers.isNotEmpty()) {
-            CoverPath(covers.first(), Modifier.matchParentSize().blur(24.dp).alpha(.28f), 0)
+            ArtMosaic(covers.take(4), Modifier.matchParentSize().blur(18.dp).alpha(.43f))
             Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
                 listOf(Color.Transparent, Color.Black.copy(.58f)))))
         }
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            val artwork = Modifier.size(82.dp).reveal(1, lift = 8)
+            val artwork = Modifier.size(if (LocalDensity.current.fontScale > 1.2f) 70.dp else 88.dp).reveal(1, lift = 8)
             if (smart) SmartCover(name, artwork)
             else if (covers.isNotEmpty()) ArtMosaic(covers, artwork.clip(RoundedCornerShape(16.dp)))
             else Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, Modifier.size(60.dp), tint = accent)
@@ -287,7 +289,8 @@ private fun GradientPlaylistCard(
                 listOf(Color.Transparent, Color.Black.copy(.38f)))))
         } else {
             ArtMosaic(art, Modifier.matchParentSize())
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Black.copy(.12f), Color.Black.copy(.86f)))))
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                listOf(colors.first().copy(.10f), colors.last().copy(.30f), Color.Black.copy(.91f)))))
         }
         Box(Modifier.fillMaxSize().padding(14.dp)
     ) {
@@ -345,17 +348,17 @@ internal fun Home(
     LazyColumn(
         modifier = Modifier.floatingEdge(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 32.dp + LocalDockInset.current),
-        verticalArrangement = Arrangement.spacedBy(density.gap.dp),
+        verticalArrangement = Arrangement.spacedBy((density.gap - 2).coerceAtLeast(4).dp),
     ) {
         item {
-            Column(Modifier.reveal().padding(top = if (short) 0.dp else 4.dp, bottom = if (short) 0.dp else 6.dp)) {
+            Column(Modifier.padding(top = if (short) 0.dp else 4.dp)) {
                 val hour by produceState(java.time.LocalTime.now().hour) {
                     while (true) {
                         value = java.time.LocalTime.now().hour
                         delay(60_000L - System.currentTimeMillis() % 60_000L)
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.reveal(lift = 7), verticalAlignment = Alignment.CenterVertically) {
                     Icon(if (hour in 5..17) Icons.Rounded.WbSunny else Icons.Rounded.DarkMode,
                         null, tint = Color(0xFFFFDA94), modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
@@ -364,7 +367,7 @@ internal fun Home(
                 Text(prefs.displayName.ifBlank { "Home" }, fontFamily = TronixHeadlineFont,
                     fontSize = if (prefs.displayName.length > 18) 32.sp else 38.sp, lineHeight = 42.sp,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, letterSpacing = (-1).sp,
-                    fontWeight = FontWeight.Bold, modifier = if (short) Modifier else Modifier.padding(top = 7.dp, bottom = 9.dp))
+                    fontWeight = FontWeight.Bold, modifier = Modifier.reveal(1, lift = 13).padding(top = if (short) 0.dp else 6.dp))
             }
         }
         if ("Playlists" !in prefs.hidden) item {
@@ -385,13 +388,14 @@ internal fun Home(
             }
             val rail = rememberLazyListState()
             LazyRow(
-                Modifier.fillMaxWidth().reveal(1), state = rail,
+                Modifier.fillMaxWidth().reveal(2), state = rail,
                 flingBehavior = rememberSnapFlingBehavior(rail, SnapPosition.Start),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item {
                     GradientPlaylistCard(
-                        modifier = if (playlists.isEmpty()) Modifier.fillParentMaxWidth(.56f) else Modifier,
+                        modifier = (if (playlists.isEmpty()) Modifier.fillParentMaxWidth(.56f) else Modifier)
+                            .railDepth(rail, 0, motion),
                         title = "Liked Sounds", art = remember(likedSounds) {
                             likedSounds.asSequence().mapNotNull { it.art }.distinct().take(4).toList()
                         },
@@ -403,6 +407,7 @@ internal fun Home(
                 }
                 itemsIndexed(playlists.take(5), key = { _, p -> p.id }) { index, p ->
                     GradientPlaylistCard(
+                        modifier = Modifier.railDepth(rail, index + 1, motion),
                         title = p.name, art = covers[p.id].orEmpty(),
                         subtitle = (counts[p.id] ?: 0).countLabel("track"),
                         colors = playlistGradients[(index + 1) % playlistGradients.size],
@@ -423,7 +428,7 @@ internal fun Home(
         val played = if ("Recently played" in prefs.hidden) emptyList() else recent.take(10)
         val added = if ("Recently added" in prefs.hidden) emptyList() else sounds.take(6)
         if (added.isNotEmpty()) item {
-            Row(Modifier.fillMaxWidth().reveal(1).padding(top = 4.dp),
+            Row(Modifier.fillMaxWidth().reveal(3).padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("Recently added", Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.Bold,
                     fontFamily = TronixHeadlineFont)
@@ -476,8 +481,8 @@ internal fun Home(
             LazyRow(Modifier.reveal(2), state = rail,
                 flingBehavior = rememberSnapFlingBehavior(rail, SnapPosition.Start),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(played, key = { it.id }) { track ->
-                    Column(Modifier.width(106.dp).clip(RoundedCornerShape(14.dp)).clickable { play(track) }.padding(top = 8.dp)) {
+                itemsIndexed(played, key = { _, it -> it.id }) { index, track ->
+                    Column(Modifier.railDepth(rail, index, motion).width(106.dp).clip(RoundedCornerShape(14.dp)).clickable { play(track) }.padding(top = 8.dp)) {
                         Cover(track, Modifier.size(106.dp))
                         Text(track.title, Modifier.padding(top = 6.dp), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -510,6 +515,21 @@ internal fun Home(
     }
 }
 
+// Read placement in the layer so scrolling never recomposes the carousel.
+private fun Modifier.railDepth(rail: LazyListState, index: Int, motion: Boolean): Modifier {
+    if (!motion) return this
+    return graphicsLayer {
+        val layout = rail.layoutInfo
+        val card = layout.visibleItemsInfo.firstOrNull { it.index == index } ?: return@graphicsLayer
+        val clipped = maxOf(0, layout.viewportStartOffset - card.offset,
+            card.offset + card.size - layout.viewportEndOffset)
+        val amount = (clipped.toFloat() / card.size.coerceAtLeast(1)).coerceIn(0f, 1f)
+        scaleX = 1f - .055f * amount
+        scaleY = scaleX
+        alpha = 1f - .18f * amount
+    }
+}
+
 // Fade only scrolling rows. End padding lets every control clear the mask at rest.
 @Composable
 internal fun Modifier.floatingEdge() = if (LocalDockInset.current > 0.dp) this else graphicsLayer {
@@ -536,7 +556,8 @@ private fun LibraryMenu(
             Text(if (value == "Date added" && androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.1f)
                 "Date" else value, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        DropdownMenu(visible, { visible = false }) {
+        DropdownMenu(visible, { visible = false }, containerColor = panelTint(),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) {
             choices.forEach { choice ->
                 DropdownMenuItem(
                     text = { Text(choice) },
@@ -592,8 +613,35 @@ internal fun LibraryPage(
     val browsing = rememberLazyListState()
     val results = rememberLazyListState()
     LaunchedEffect(query) { if (searching) results.scrollToItem(0) }
-    LazyColumn(state = if (searching) results else browsing,
-        modifier = Modifier.fillMaxSize().floatingEdge(),
+    val motion = LocalMotion.current
+    val listState = if (searching) results else browsing
+    val layoutChange = remember { androidx.compose.animation.core.Animatable(1f) }
+    var lastGrid by remember { mutableStateOf(grid) }
+    LaunchedEffect(grid, motion) {
+        if (motion && grid != lastGrid) {
+            lastGrid = grid
+            layoutChange.snapTo(0f)
+            layoutChange.animateTo(1f, androidx.compose.animation.core.tween(280))
+        } else {
+            lastGrid = grid
+            layoutChange.snapTo(1f)
+        }
+    }
+    val rowMotion = if (motion) Modifier.graphicsLayer {
+        val t = layoutChange.value
+        scaleX = .94f + .06f * t
+        scaleY = scaleX
+        translationY = (1f - t) * 12.dp.toPx()
+    } else Modifier
+    LazyColumn(state = listState,
+        modifier = Modifier.fillMaxSize().floatingEdge().drawWithCache {
+            val fade = Brush.verticalGradient(listOf(Color.Black.copy(.40f), Color.Transparent),
+                endY = 24.dp.toPx())
+            onDrawWithContent {
+                drawContent()
+                if (listState.canScrollBackward) drawRect(fade)
+            }
+        },
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 32.dp + LocalDockInset.current),
         verticalArrangement = Arrangement.spacedBy(if (grid) 10.dp else 2.dp),
     ) {
@@ -641,14 +689,19 @@ internal fun LibraryPage(
         }
         if (list.isEmpty())
             item(key = "empty-results") {
-                Column(Modifier.fillMaxWidth().reveal().padding(vertical = 24.dp),
+                Column(Modifier.fillMaxWidth().then(if (searching) Modifier.fillParentMaxHeight(.76f) else Modifier)
+                    .reveal().padding(vertical = 24.dp),
+                    verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(if (searching) Icons.Rounded.Search else Icons.AutoMirrored.Rounded.QueueMusic,
                         null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)
+                    if (searching && sounds.isNotEmpty()) Text("No matching sounds",
+                        modifier = Modifier.padding(top = 16.dp), fontFamily = TronixHeadlineFont,
+                        fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     Text(
                         when {
                             sounds.isEmpty() -> "Import your first sound."
-                            searching -> "No matching sounds. Try a different title or artist."
+                            searching -> "Try a different title or artist."
                             else -> "No matching sounds. Try another filter."
                         },
                         color = Muted,
@@ -704,7 +757,7 @@ internal fun LibraryPage(
             }
         } else if (!grid || searching)
             items(list, key = { it.id }) { s ->
-                Box(if (LocalMotion.current) Modifier.animateItem(fadeInSpec = androidx.compose.animation.core.tween(210), fadeOutSpec = androidx.compose.animation.core.tween(95)) else Modifier) {
+                Box(if (motion) Modifier.animateItem(fadeInSpec = androidx.compose.animation.core.tween(220), fadeOutSpec = androidx.compose.animation.core.tween(105)).then(rowMotion) else Modifier) {
                     SoundRow(
                         s, { play(s, list) }, { more(s) }, density,
                         current = s.id == currentId,
@@ -715,7 +768,7 @@ internal fun LibraryPage(
             }
         else
             items(list.chunked(2), key = { "grid-" + it.first().id }) { row ->
-                Row(if (LocalMotion.current) Modifier.animateItem(fadeInSpec = androidx.compose.animation.core.tween(230)) else Modifier,
+                Row(if (motion) Modifier.animateItem(fadeInSpec = androidx.compose.animation.core.tween(225), fadeOutSpec = androidx.compose.animation.core.tween(105)).then(rowMotion) else Modifier,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     row.forEach { s ->
                         GlassCard(
@@ -726,9 +779,10 @@ internal fun LibraryPage(
                             Column(Modifier.padding(8.dp)) {
                                 Box {
                                     Cover(s, Modifier.fillMaxWidth().aspectRatio(1f), radius = prefs.coverStyle.rowRadius)
-                                    Box(Modifier.align(Alignment.TopEnd).padding(4.dp)
-                                        .background(Color.Black.copy(.52f), CircleShape)) {
-                                        Action(Icons.Rounded.MoreVert, "Sound actions") { more(s) }
+                                    IconButton(onClick = { more(s) },
+                                        modifier = Modifier.align(Alignment.TopEnd).size(48.dp)) {
+                                        Icon(Icons.Rounded.MoreVert, "Sound actions",
+                                            Modifier.size(32.dp).background(Color.Black.copy(.49f), CircleShape).padding(6.dp))
                                     }
                                     if (LocalPlayingId.current == s.id) {
                                         Box(Modifier.align(Alignment.BottomStart).padding(6.dp)
@@ -737,7 +791,7 @@ internal fun LibraryPage(
                                         }
                                     }
                                 }
-                                Text(s.title, Modifier.padding(start = 4.dp, top = 7.dp), maxLines = 2,
+                                Text(s.title, Modifier.padding(start = 4.dp, top = 7.dp), minLines = 2, maxLines = 2, lineHeight = 18.sp,
                                     fontSize = 14.sp, fontWeight = FontWeight.SemiBold, overflow = TextOverflow.Ellipsis)
                                 Text(s.artist.ifBlank { s.source }, Modifier.padding(start = 4.dp, bottom = 4.dp),
                                     color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -831,16 +885,21 @@ fun ImportPage(
         items(history, key = { it.id }) { h ->
             val state = active?.takeIf { it.id == h.id }
             val savedSound = h.soundId?.let { id -> sounds.find { it.id == id } }
+            val saved = h.status == "Completed" && savedSound != null
             GlassCard(Modifier.fillMaxWidth(), radius = 20.dp) {
-                Column(Modifier.padding(14.dp)) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = if (saved) 7.dp else 14.dp)) {
                     if (h.status == "Completed" && savedSound != null) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Cover(savedSound, Modifier.size(46.dp))
+                            Box {
+                                Cover(savedSound, Modifier.size(44.dp))
+                                Icon(Icons.Rounded.CheckCircle, "Saved", Modifier.align(Alignment.BottomEnd)
+                                    .size(17.dp).background(Panel, CircleShape), tint = Color(0xFF8FE3B0))
+                            }
                             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                                 Text(savedSound.title, fontWeight = FontWeight.SemiBold, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis)
-                                Text("Saved · ${savedSound.artist.ifBlank { savedSound.source }}",
-                                    fontSize = 13.sp, color = Color(0xFF8FE3B0), maxLines = 1,
+                                Text(savedSound.artist.ifBlank { savedSound.source },
+                                    fontSize = 12.sp, color = Muted, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis)
                             }
                             Action(Icons.Rounded.PlayArrow, "Play sound") { open(savedSound.id) }
@@ -974,7 +1033,17 @@ internal fun PlayerPage(
     }
     var effects by rememberSaveable { mutableStateOf(false) }
     var showLoopSheet by rememberSaveable { mutableStateOf(false) }
-    val artFrameRadius = (prefs.coverStyle.playerRadius + 10).dp
+    val artFrameRadius = (prefs.coverStyle.playerRadius + 6).dp
+    val likePulse = remember(sound.id) { androidx.compose.animation.core.Animatable(1f) }
+    var wasLiked by remember(sound.id) { mutableStateOf(sound.liked) }
+    LaunchedEffect(sound.id, sound.liked) {
+        val animate = motion && !wasLiked && sound.liked
+        wasLiked = sound.liked
+        if (animate) {
+            likePulse.snapTo(0f)
+            likePulse.animateTo(1f, androidx.compose.animation.core.tween(540))
+        } else likePulse.snapTo(1f)
+    }
 
     var details by rememberSaveable { mutableStateOf(false) }
     val dock: @Composable () -> Unit = {
@@ -985,7 +1054,7 @@ internal fun PlayerPage(
             player.repeatMode == Player.REPEAT_MODE_ALL -> "Loop · All"
             else -> "Loop"
         }
-        GlassSurface(Modifier.fillMaxWidth(), 28.dp, accent, Obsidian) {
+        GlassSurface(Modifier.fillMaxWidth().padding(horizontal = if (compact) 0.dp else 4.dp), 29.dp, accent, Obsidian, searchSurface = true) {
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 5.dp, horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -995,6 +1064,7 @@ internal fun PlayerPage(
                     icon = if (sound.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     label = if (sound.liked) "Liked" else "Like",
                     active = sound.liked,
+                    pulse = likePulse.asState(),
                     accent = accent,
                     onClick = like,
                 )
@@ -1023,7 +1093,7 @@ internal fun PlayerPage(
         }
     }
     if (details) {
-        ModalBottomSheet(onDismissRequest = { details = false }, containerColor = Panel) {
+        GlassSheet(onDismissRequest = { details = false }) {
             val codecLabel = sound.codecLabel()
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)
                 .navigationBarsPadding().padding(bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1045,22 +1115,8 @@ internal fun PlayerPage(
                 .pointerInput(sound.id, sound.liked, active) {
                     if (active) detectTapGestures(onDoubleTap = { if (!sound.liked) like() })
                 }
-                .clip(RoundedCornerShape(artFrameRadius))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = .12f),
-                            Color.White.copy(alpha = .04f),
-                        )
-                    )
-                )
-                .border(
-                    Dp.Hairline,
-                    Brush.linearGradient(
-                        listOf(Color.White.copy(alpha = .24f), accent.copy(alpha = .20f))
-                    ),
-                    RoundedCornerShape(artFrameRadius),
-                ),
+                .background(Brush.radialGradient(listOf(accent.copy(.20f), Color.Transparent)),
+                    RoundedCornerShape(artFrameRadius)),
             contentAlignment = Alignment.Center,
         ) {
             // The shared artwork morph draws inside this exact centered box.
@@ -1102,7 +1158,9 @@ internal fun PlayerPage(
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center, maxLines = if (wide) 1 else 2, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(4.dp))
-                    Text(artist, color = Color.White.copy(.73f), fontSize = 14.sp, lineHeight = 18.sp,
+                    Text(artist, modifier = if (motion) Modifier.basicMarquee(
+                        initialDelayMillis = 2600, repeatDelayMillis = 2900, velocity = 29.dp) else Modifier,
+                        color = Color.White.copy(.79f), fontSize = 14.sp, lineHeight = 18.sp,
                         textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -1226,10 +1284,9 @@ internal fun PlayerPage(
                 dock()
             }
             if (effects) {
-                ModalBottomSheet(
+                GlassSheet(
                     onDismissRequest = { effects = false },
                     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                    containerColor = Panel,
                 ) {
                     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                         .navigationBarsPadding().padding(horizontal = 22.dp, vertical = 12.dp)) {
@@ -1242,7 +1299,7 @@ internal fun PlayerPage(
                             )
                         }
                         Text("Speed  %.2f×".format(speed), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Slider(
+                        ToneSlider(
                             speed,
                             {
                                 speed = it
@@ -1252,7 +1309,7 @@ internal fun PlayerPage(
                             valueRange = .5f..2f,
                         )
                         Text("Pitch  %+.1f semitones".format(pitch), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Slider(
+                        ToneSlider(
                             pitch.coerceIn(-12f, 12f),
                             {
                                 pitch = it
@@ -1293,12 +1350,19 @@ private fun RowScope.DockAction(
     active: Boolean,
     accent: Color,
     onClick: () -> Unit,
+    pulse: State<Float>? = null,
 ) {
     Column(
         Modifier
             .weight(if (label.startsWith("Loop") || label == "Edit sound") 1.35f else 1f)
             .clip(RoundedCornerShape(18.dp))
             .pressAction(onClick)
+            .drawWithContent {
+                drawContent()
+                val t = pulse?.value ?: 1f
+                if (t < 1f) drawCircle(accent.copy(.72f * (1f - t)), (8 + 19 * t).dp.toPx(),
+                    Offset(center.x, 17.dp.toPx()), style = Stroke(2.dp.toPx()))
+            }
             .heightIn(min = 48.dp)
             .padding(horizontal = 2.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1306,7 +1370,10 @@ private fun RowScope.DockAction(
         Icon(
             icon,
             null,
-            Modifier.size(20.dp),
+            Modifier.size(20.dp).graphicsLayer {
+                scaleX = 1f + .28f * kotlin.math.sin((pulse?.value ?: 1f) * kotlin.math.PI).toFloat()
+                scaleY = scaleX
+            },
             tint = if (active) accent else Color.White.copy(alpha = .88f),
         )
         Spacer(Modifier.height(3.dp))
@@ -1350,11 +1417,10 @@ private fun LoopOptionsSheet(
         loopTotal > 0 -> loopTotal
         else -> -1
     }
-    ModalBottomSheet(
+    GlassSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface,
-    ) {
+        ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

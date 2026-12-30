@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -93,8 +94,37 @@ internal fun SettingsPage(
                 .togetherWith(slideOutHorizontally(tween(235)) { -direction * it / 6 } + fadeOut(tween(150)))
         }
     }, label = "Settings navigation") { page ->
+    Column(Modifier.fillMaxSize()) {
+        if (page.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                val compact = with(LocalDensity.current) {
+                    androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width.toDp() < 360.dp ||
+                        fontScale > 1.12f
+                }
+                if (compact) {
+                    IconButton(onClick = { destination = "" }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to Settings")
+                    }
+                } else {
+                    TextButton(onClick = { destination = "" }) { Text("‹  Settings") }
+                }
+                Text(page, modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleMedium, fontFamily = TronixHeadlineFont,
+                    fontWeight = FontWeight.Bold)
+                IconBadge(when (page) {
+                    "Appearance" -> Icons.Rounded.Palette
+                    "Playback" -> Icons.Rounded.GraphicEq
+                    "Library" -> Icons.Rounded.LibraryMusic
+                    "Downloads & imports" -> Icons.Rounded.Download
+                    "Storage & backup" -> Icons.Rounded.Storage
+                    else -> Icons.Rounded.Info
+                }, sectionColor(page))
+            }
+        }
     Column(
-        Modifier.fillMaxWidth().verticalScroll(if (page.isEmpty()) menuScroll else rememberScrollState())
+        Modifier.fillMaxWidth().weight(1f).verticalScroll(if (page.isEmpty()) menuScroll else rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 8.dp).padding(bottom = LocalDockInset.current),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -106,7 +136,7 @@ internal fun SettingsPage(
                 Triple(Icons.Rounded.LibraryMusic, "Library", "Layout, sorting and stats"),
                 Triple(Icons.Rounded.Download, "Downloads & imports", "History and notifications"),
                 Triple(Icons.Rounded.Storage, "Storage & backup", "Cache, backup and restore"),
-                Triple(Icons.Rounded.Info, "About Sonicove", "Version 0.8.8 · What’s new"),
+                Triple(Icons.Rounded.Info, "About Sonicove", "Version 0.9.0 · What’s new"),
             )
             for (group in sections.chunked(3)) {
                 GlassCard(Modifier.fillMaxWidth()) {
@@ -124,22 +154,6 @@ internal fun SettingsPage(
                         }
                     }
                 }
-            }
-        } else {
-            TextButton(onClick = { destination = "" }) { Text("‹  Settings") }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val icon = when (page) {
-                    "Appearance" -> Icons.Rounded.Palette
-                    "Playback" -> Icons.Rounded.GraphicEq
-                    "Library" -> Icons.Rounded.LibraryMusic
-                    "Downloads & imports" -> Icons.Rounded.Download
-                    "Storage & backup" -> Icons.Rounded.Storage
-                    else -> Icons.Rounded.Info
-                }
-                IconBadge(icon, sectionColor(page))
-                Spacer(Modifier.width(12.dp))
-                Text(page, style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.padding(vertical = 10.dp))
             }
         }
         if (page == "Appearance") {
@@ -165,7 +179,7 @@ internal fun SettingsPage(
                                         Text("Transparency", style = MaterialTheme.typography.titleSmall)
                                         Text("%.0f%%".format(transparency * 100), color = accent)
                                     }
-                                    Slider(transparency, { transparency = it; previewGlass(it) },
+                                    ToneSlider(transparency, { transparency = it; previewGlass(it) },
                                         modifier = Modifier.semantics { contentDescription = "Player transparency" },
                                         onValueChangeFinished = { update(transparencyKey, transparency); previewGlass(null) })
                                     AppearanceChoices("Glass intensity", GlassIntensity.entries, prefs.glass, { it.label }) { choice ->
@@ -572,11 +586,12 @@ internal fun SettingsPage(
                 androidx.compose.foundation.Image(
                     androidx.compose.ui.res.painterResource(com.tronix.app.R.drawable.tronix_icon),
                     null, Modifier.size(76.dp).clip(RoundedCornerShape(21.dp)))
-                Text("Sonicove 0.8.8", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("Sonicove 0.9.0", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("Offline sound library", color = Muted, fontSize = 13.sp)
             }
         SectionLabel("What’s new")
         for ((version, notes) in listOf(
+            "0.9.0" to "Refined Liquid and Frosted Glass, smoother navigation, more fluid artwork and player transitions, and better layouts on smaller screens.",
             "0.8.8" to "Smoother player and tab transitions, refined glass, more room for large text and a queue that follows shuffle.",
             "0.8.7" to "A smoother opening animation while your library loads.",
             "0.8.6" to "Liquid and Frosted Glass now share playback controls. Navigation moves in one continuous slide. Quick Search checks all sounds, and returning from Import keeps your place and unfinished edits.",
@@ -589,7 +604,7 @@ internal fun SettingsPage(
             "0.6.1" to "Tronix became Sonicove with a new wave and sun icon.",
             "0.6.0" to "Animated ambient glow and more ways to customize Home and playback.",
         )) {
-            var expanded by rememberSaveable(version) { mutableStateOf(version == "0.8.8") }
+            var expanded by rememberSaveable(version) { mutableStateOf(version == "0.9.0") }
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -606,6 +621,7 @@ internal fun SettingsPage(
         }
         }
         Spacer(Modifier.height(8.dp))
+    }
     }
     }
 }
@@ -647,6 +663,9 @@ private fun ToggleRow(
     enabled: Boolean = true,
 ) {
     val tick = rememberTick()
+    val iconColor by androidx.compose.animation.animateColorAsState(
+        if (enabled && checked) accent else Muted, if (LocalMotion.current) tween(210) else snap(),
+        label = "Setting icon")
     val scale by animateFloatAsState(if (checked) 1f else .91f,
         if (LocalMotion.current) spring(dampingRatio = .56f, stiffness = 520f) else snap(), label = "Switch")
     ListItem(
@@ -655,7 +674,7 @@ private fun ToggleRow(
             onCheckedChange(it)
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        leadingContent = { IconBadge(icon, accent) },
+        leadingContent = { Box(Modifier.graphicsLayer { scaleX = scale; scaleY = scale }) { IconBadge(icon, iconColor) } },
         headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
         supportingContent = { Text(subtitle, color = Muted, fontSize = 12.sp) },
         trailingContent = { Switch(checked = checked, enabled = enabled, onCheckedChange = null,

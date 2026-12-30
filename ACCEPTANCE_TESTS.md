@@ -1,5 +1,13 @@
 # Acceptance tests
 
+## Sonicove 0.9.0 preview
+
+- All 8 JVM tests passed. Android lint reported 0 errors and 22 warnings. Verified the optimized APK as 0.9.0 (21), ARM64 and x86_64, with an intact ZIP and the same signing certificate as 0.8.8.
+- All 18 Android 15 x86_64 debug instrumentation checks passed on the first UI build, including repeat, soundtrack preservation and native extractor startup. After the title fade, sheet contrast and compact header adjustments, all 6 player checks passed across runs. One emulator closed during the rerun. Five passed together on a populated emulator. The remaining check looks for “Library row 1” at the end of the list, where separate visual test tracks appeared instead. It passed with its own fixtures in isolation. No live TikTok import was attempted.
+- The first optimized build crashed when opening Now Playing with an uncached waveform. The optimizer had removed a ZIP field constructor used by reflection. Kept those constructors and verified the rebuilt APK on fresh app data with local test tracks. Playback, pause, Now Playing, the queue and the editor waveform worked without another crash.
+- Visually checked Home, Library list and grid, the final row above the dock, a slowed tab switch, both glass finishes at 55% transparency, Settings and About. Also checked the player, queue and Appearance at 320 × 640 with 130% text. No extra capsule appeared under the gesture bar when the dock slid away.
+- Optimized emulator samples at normal animation speed, 392 × 850. Android flagged 24/239 then 1/255 frames during Liquid scrolling, and 30/212 then 21/244 during Frosted scrolling. For two player open/close cycles per sample, Liquid recorded 32/69, 12/93 and 9/87. Frosted recorded 16/123 and 8/124. The first Liquid sample was particularly uneven. The emulator showed system responsiveness warnings during setup. Load and warm-up varied, so these samples cannot establish a speedup on a physical phone. The S25 Ultra and older Android versions were not tested.
+
 ## Sonicove 0.8.8 preview
 
 - All 8 JVM tests passed. Android lint finished with 0 errors and 22 warnings. The optimized preview is 0.8.8 (20), with ARM64 and x86_64 libraries. Verified ZIP integrity and a certificate match with 0.8.7.

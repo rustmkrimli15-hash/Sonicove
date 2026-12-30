@@ -7,6 +7,8 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -141,10 +143,10 @@ internal fun ArtworkImage(image: ImageBitmap?, radius: Dp, modifier: Modifier = 
         AnimatedContent(
             targetState = image,
             transitionSpec = {
-                if (motion) (fadeIn(tween(280, 36)) + scaleIn(tween(385), initialScale = 1.08f) +
-                    slideInHorizontally(tween(330)) { direction * it / 10 })
+                if (motion) (fadeIn(tween(255, 12)) + scaleIn(tween(390), initialScale = 1.05f) +
+                    slideInHorizontally(tween(330)) { direction * it / 6 })
                     .togetherWith(fadeOut(tween(230)) + scaleOut(tween(320), targetScale = .96f) +
-                        slideOutHorizontally(tween(260)) { -direction * it / 12 })
+                        slideOutHorizontally(tween(245)) { -direction * it / 7 })
                 else EnterTransition.None togetherWith ExitTransition.None
             },
             label = "Artwork transition",
@@ -152,8 +154,11 @@ internal fun ArtworkImage(image: ImageBitmap?, radius: Dp, modifier: Modifier = 
             if (current != null) {
                 Image(current, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             } else {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.GraphicEq, null, Modifier.fillMaxSize(.42f), tint = Violet)
+                val tint = androidx.compose.material3.MaterialTheme.colorScheme.primary
+                Box(Modifier.fillMaxSize().background(Brush.linearGradient(
+                    listOf(lerp(Panel, tint, .37f), lerp(Panel, Violet, .14f), Panel))),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.GraphicEq, null, Modifier.fillMaxSize(.42f), tint = tint)
                 }
             }
         }

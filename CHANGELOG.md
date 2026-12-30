@@ -1,5 +1,12 @@
 # Changes
 
+## Sonicove 0.9.0 preview
+
+- Liquid Glass picks up a moving reflection and a brighter rim. Frosted Glass has softer diffusion and finer grain. The dock stays inside the app as it slides away.
+- Navigation slides between tabs with overlapping fades. The mini-player and Now Playing follow the swipe into a spring transition, and the ambient glow eases down when playback pauses.
+- Long mini-player titles fade at the edges. Queue titles have more room, Settings keeps the back button in view, and the editor has clearer slider grips.
+- Refines Home and playlist artwork, Library layout changes, search results and the appearance of sheets and dialogs.
+
 ## Sonicove 0.8.8 preview
 
 - Refines the launch animation, sliding navigation pill and transitions between the mini-player and Now Playing.

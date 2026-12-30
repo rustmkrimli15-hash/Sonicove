@@ -52,7 +52,7 @@ internal fun AudioOptions(app: Tronix, prefs: TronixPrefs) {
         listOf("60 Hz","230 Hz","910 Hz","3.6 kHz","14 kHz").forEachIndexed { i, hz ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(hz, Modifier.widthIn(min = 58.dp), fontSize = 13.sp)
-                Slider(levels[i].toFloat(), { v -> levels = levels.toMutableList().apply { set(i, Math.round(v)) } },
+                ToneSlider(levels[i].toFloat(), { v -> levels = levels.toMutableList().apply { set(i, Math.round(v)) } },
                     Modifier.weight(1f).semantics { contentDescription = hz }, valueRange = -10f..10f, steps = 19,
                     colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent.copy(.78f),
                         inactiveTrackColor = Color.White.copy(.12f), activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent),

@@ -16,8 +16,10 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -172,7 +174,14 @@ internal fun <T> AppearanceChoices(
         ) {
             choices.forEach { choice ->
                 val active = choice == selected
+                val selectedColor by androidx.compose.animation.animateColorAsState(
+                    if (active) accent.copy(.26f) else Color.White.copy(.06f),
+                    if (LocalMotion.current) androidx.compose.animation.core.tween(210) else snap(),
+                    label = "Option tint")
+                val emphasis = animateFloatAsState(if (active) 1f else .97f,
+                    if (LocalMotion.current) spring(.6f, 550f) else snap(), label = "Option scale")
                 FilterChip(
+                    modifier = Modifier.graphicsLayer { scaleX = emphasis.value; scaleY = scaleX },
                     selected = active,
                     onClick = { onSelect(choice) },
                     label = {
@@ -184,9 +193,9 @@ internal fun <T> AppearanceChoices(
                     },
                     shape = RoundedCornerShape(14.dp),
                     colors = FilterChipDefaults.filterChipColors(
-                        containerColor = Color.White.copy(alpha = .06f),
+                        containerColor = selectedColor,
                         labelColor = Color.White.copy(alpha = .82f),
-                        selectedContainerColor = accent.copy(alpha = .24f),
+                        selectedContainerColor = selectedColor,
                         selectedLabelColor = accent,
                     ),
                     border = FilterChipDefaults.filterChipBorder(

@@ -58,7 +58,8 @@ fun BackupPanel(app: Tronix, onReplace: () -> Unit) {
     if (status.isNotBlank()) Text(status, Modifier.padding(bottom = 8.dp))
     pending?.let { uri ->
         AlertDialog(
-                modifier = Modifier.reveal(lift = 16),
+            modifier = Modifier.reveal(lift = 16).panelGlass(),
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
             onDismissRequest = {
                 pending = null
                 confirm = false

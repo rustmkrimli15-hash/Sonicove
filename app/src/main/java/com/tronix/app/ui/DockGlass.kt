@@ -10,6 +10,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -49,19 +50,30 @@ internal fun Modifier.dockBackdrop(
     val ground = if (LocalAppearance.current.amoled) Color.Black else Obsidian
     val frosted = LocalAppearance.current.glassStyle == GlassStyle.Frosted
     val blur by androidx.compose.animation.core.animateFloatAsState(
-        if (frosted) 17f else 7f,
+        if (frosted) 14f else 6.5f,
         if (LocalMotion.current) androidx.compose.animation.core.tween(320) else androidx.compose.animation.core.snap(),
         label = "Dock diffusion")
     val sigma = with(LocalDensity.current) { blur.dp.toPx() }
     // Only soften the backdrop at reduced resolution. Keep the masks and controls pixel sharp.
-    val sample = 1f / 3f
+    // Frost diffuses a wider area, so a smaller texture preserves its soft edges.
+    val sample = if (frosted) .20f else .32f
     val effect = remember(sigma) { BlurEffect(sigma * sample, sigma * sample, TileMode.Clamp) }
-    return drawWithCache {
+    // The page and blur share the safe viewport. A sliding capsule must never
+    // sample outside it, especially under the Android gesture indicator.
+    return clipToBounds().drawWithCache {
         val masks = Path()
+        val interiors = Path()
+        val lens = !frosted && sigma > 0f
         fun capsule(left: Dp, top: Dp, width: Dp, height: Dp) {
-            if (height <= 0.dp || width <= 0.dp) return
+            if (height <= 0.dp || width <= 0.dp || top.toPx() >= size.height) return
             masks.addRoundRect(RoundRect(left.toPx(), top.toPx(), (left + width).toPx(),
                 (top + height).toPx(), CornerRadius(height.toPx() / 2)))
+            if (lens) {
+                val lip = 3.dp.toPx()
+                interiors.addRoundRect(RoundRect(left.toPx() + lip, top.toPx() + lip,
+                    (left + width).toPx() - lip, (top + height).toPx() - lip,
+                    CornerRadius(height.toPx() / 2 - lip)))
+            }
         }
         val width = size.width.toDp()
         capsule(DockMargin, miniTop, width - DockMargin * 2, miniHeight)
@@ -73,8 +85,8 @@ internal fun Modifier.dockBackdrop(
         // Dim the gaps between the floating controls without darkening the blurred image.
         val edge = (if (miniHeight > 0.dp) miniTop else navTop).toPx()
         val fade = Brush.verticalGradient(
-            listOf(ground.copy(0f), ground.copy(.32f), ground.copy(.94f)),
-            startY = edge - 24.dp.toPx(), endY = edge + 30.dp.toPx())
+            listOf(ground.copy(0f), ground.copy(.42f), ground.copy(.97f)),
+            startY = edge - 38.dp.toPx(), endY = edge + 24.dp.toPx())
         val top = (edge - sigma * 3)
             .roundToInt().coerceAtLeast(0)
         val strip = IntSize(kotlin.math.ceil(size.width * sample).toInt().coerceAtLeast(1),
@@ -98,8 +110,14 @@ internal fun Modifier.dockBackdrop(
                 drawRect(fade)
             }
             clipPath(masks) {
-                translate(top = top.toFloat()) {
+                fun backdrop() = translate(top = top.toFloat()) {
                     scale(1f / sample, pivot = Offset.Zero) { drawLayer(glass) }
+                }
+                backdrop()
+                // Reuse the same filtered texture. Only the narrow glass lip
+                // magnifies the backdrop, without a second capture or blur.
+                if (lens) clipPath(interiors, ClipOp.Difference) {
+                    scale(1.045f, pivot = Offset(center.x, (edge + size.height) / 2)) { backdrop() }
                 }
             }
         }

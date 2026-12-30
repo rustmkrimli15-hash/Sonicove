@@ -51,10 +51,9 @@ internal fun SoundActionsSheet(
         MenuAction("Remove from playlist", Icons.Rounded.RemoveCircleOutline),
     )
 
-    ModalBottomSheet(
+    GlassSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface,
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth(),
@@ -144,10 +143,9 @@ internal fun AddSoundsSheet(
     }
     val matches = remember(ordered, query) { ordered.filter { it.matchesSearch(query) } }
     val additions = selected.filterNotTo(mutableSetOf()) { it in members }
-    ModalBottomSheet(
+    GlassSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(.90f).padding(horizontal = 20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -357,11 +357,18 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
     val density = androidx.compose.ui.platform.LocalDensity.current
     val keyboard = WindowInsets.ime.getBottom(density) > 0
     val height = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height
-    val trimHeight = if (density.fontScale >= 1.2f || height < with(density) { 730.dp.roundToPx() }) 86.dp else if (height >= with(density) { 790.dp.roundToPx() }) 158.dp else 116.dp
+    val screenHeight = with(density) { height.toDp() }
+    val trimHeight = (screenHeight - 650.dp - (100f * (density.fontScale - 1f)).dp).coerceIn(86.dp, 234.dp)
     val waveformHeight by animateDpAsState(if (tab == 0) trimHeight else 46.dp,
-        if (motion) spring(.92f, 515f) else snap(), label = "Editor waveform")
+        if (motion) spring(.94f, 390f) else snap(), label = "Editor waveform")
     Column(Modifier.fillMaxSize()) {
-        if (!keyboard) {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = !keyboard,
+            enter = if (motion) androidx.compose.animation.expandVertically(tween(210)) + androidx.compose.animation.fadeIn()
+                else androidx.compose.animation.EnterTransition.None,
+            exit = if (motion) androidx.compose.animation.shrinkVertically(tween(170)) + androidx.compose.animation.fadeOut()
+                else androidx.compose.animation.ExitTransition.None,
+        ) {
             // Compact header anchored above the scrollable controls.
             Column(Modifier.padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -446,7 +453,7 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                                                     kotlin.math.abs(down.position.x - b)
                                                 val edge = if (first) a else b
                                                 if (edge in 0f..size.width.toFloat() &&
-                                                    kotlin.math.abs(down.position.x - edge) < 22.dp.toPx()) {
+                                                    kotlin.math.abs(down.position.x - edge) < 26.dp.toPx()) {
                                                     // Claim a horizontal handle drag before the pan/zoom detector.
                                                     // Leave taps, vertical scrolling and two-finger zoom untouched.
                                                     var adjusting = false
@@ -459,6 +466,7 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                                                             if (kotlin.math.abs(delta.y) > viewConfiguration.touchSlop) break
                                                             if (kotlin.math.abs(delta.x) < viewConfiguration.touchSlop) continue
                                                             stopPreview()
+                                                            tick()
                                                             adjusting = true
                                                         }
                                                         change.consume()
@@ -524,10 +532,12 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                                     }
                                     if (tab == 0) for (x in listOf(x1, x2)) {
                                         drawLine(accent, Offset(x, 0f), Offset(x, size.height), 3.dp.toPx())
-                                        val inset = 7.dp.toPx().coerceAtMost(size.width / 2)
+                                        val inset = 9.dp.toPx().coerceAtMost(size.width / 2)
                                         val handle = x.coerceIn(inset, size.width - inset)
-                                        drawLine(accent, Offset(handle, middle - 9.dp.toPx()),
-                                            Offset(handle, middle + 9.dp.toPx()), 13.dp.toPx(), StrokeCap.Round)
+                                        drawLine(accent.copy(.20f), Offset(handle, middle - 13.dp.toPx()),
+                                            Offset(handle, middle + 13.dp.toPx()), 25.dp.toPx(), StrokeCap.Round)
+                                        drawLine(accent, Offset(handle, middle - 10.dp.toPx()),
+                                            Offset(handle, middle + 10.dp.toPx()), 16.dp.toPx(), StrokeCap.Round)
                                         drawLine(Panel, Offset(handle, middle - 5.dp.toPx()),
                                             Offset(handle, middle + 5.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
                                     }
@@ -632,7 +642,8 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                                 ) {
                                     Text("Repeat: $loopText")
                                 }
-                                DropdownMenu(loopMenu, { loopMenu = false }) {
+                                DropdownMenu(loopMenu, { loopMenu = false }, containerColor = panelTint(),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) {
                                     listOf(
                                             -1 to "Infinite",
                                             1 to "1 time",
@@ -949,7 +960,7 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
         }
         // Sticky bottom action bar so Preview / Save are always within reach.
         Surface(
-            color = Panel.copy(alpha = .96f),
+            color = panelTint().copy(alpha = .97f),
             tonalElevation = 4.dp,
             border = BorderStroke(Dp.Hairline, Color.White.copy(alpha = .10f)),
             modifier = Modifier.fillMaxWidth(),
@@ -989,7 +1000,7 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                         },
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 6.dp),
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = if (density.fontScale >= 1.2f) 54.dp else 48.dp),
                     ) {
                         Text(when {
                             previewId != null -> "Stop"
@@ -1010,7 +1021,7 @@ fun EditorPage(app: Tronix, sound: Sound, player: MediaController?, visible: Boo
                         },
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 6.dp),
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = if (density.fontScale >= 1.2f) 54.dp else 48.dp),
                     ) {
                         Text(
                             if (destination == "Library") "Save new sound" else "Export",
@@ -1069,10 +1080,11 @@ private fun ValueSlider(
             }
             .background(tint.copy(.10f + .17f * amount), CircleShape)
             .padding(vertical = 3.dp), contentAlignment = Alignment.Center) {
-            Text(display, color = tint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(display, color = tint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, modifier = Modifier.graphicsLayer { translationY = -3.dp.toPx() * amount })
         }
     }
-    Slider(value, change, valueRange = range, interactionSource = source,
+    ToneSlider(value, change, valueRange = range, interactionSource = source, tint = tint,
         modifier = Modifier.semantics { contentDescription = name },
         colors = SliderDefaults.colors(thumbColor = tint, activeTrackColor = tint, inactiveTrackColor = tint.copy(.17f)))
 }
