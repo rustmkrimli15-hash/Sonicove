@@ -1,5 +1,8 @@
 package com.tronix.app.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -18,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
@@ -30,15 +34,19 @@ import androidx.compose.ui.unit.sp
 
 /** Named color circles in even columns. */
 @Composable
-internal fun ColorSwatches(options: List<Pair<String, Color>>, selected: Int, columns: Int = 5, select: (Int) -> Unit) {
+internal fun ColorSwatches(options: List<Pair<String, Color>>, selected: Int, columns: Int = 5,
+    enabled: Boolean = true, select: (Int) -> Unit) {
     val tick = rememberTick()
-    Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val strength by animateFloatAsState(if (enabled) 1f else .35f,
+        if (LocalMotion.current) tween(180) else snap(), label = "Swatches")
+    Column(Modifier.fillMaxWidth().graphicsLayer { alpha = strength }.selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
         options.withIndex().chunked(columns).forEach { row ->
             Row(Modifier.fillMaxWidth()) {
                 row.forEach { (index, option) ->
                     val active = index == selected
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                        .selectable(active, role = Role.RadioButton) { if (!active) tick(); select(index) }
+                        .selectable(active, enabled, Role.RadioButton) { if (!active) tick(); select(index) }
                         .padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.size(36.dp).background(option.second, CircleShape)
                             .border(if (active) 2.dp else 1.dp, Color.White.copy(if (active) 1f else .22f), CircleShape),

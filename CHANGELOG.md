@@ -1,5 +1,12 @@
 # Changes
 
+## Sonicove 1.0.2
+
+- Settings is back to the plain rows, thin lines and headings of 1.0.0. The cards added in 1.0.1 are gone from the main list and every page inside it, and from the sleep timer in Effects.
+- The icons in the main list pick up different colors from your artwork again.
+- AMOLED black is a switch above the background colors instead of one of them. While it is on, the colors cannot be picked, and your last one comes back when you turn it off.
+- My colors, the new backgrounds and the fixes from 1.0.1 are unchanged.
+
 ## Sonicove 1.0.1
 
 - Choose where the app's colors come from in Settings > Appearance. Artwork follows the cover, One color uses a single accent, and My colors lets you mix three of your own.

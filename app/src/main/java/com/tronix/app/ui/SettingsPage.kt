@@ -141,16 +141,16 @@ internal fun SettingsPage(
                 Triple(Icons.Outlined.LibraryMusic, "Library", "Sorting and listening history"),
                 Triple(Icons.Outlined.Download, "Downloads & imports", "Saved sounds and notifications"),
                 Triple(Icons.Outlined.Storage, "Storage & backup", "Cache, backup and restore"),
-                Triple(Icons.Outlined.Info, "About Sonicove", "1.0.1 · What’s new"),
+                Triple(Icons.Outlined.Info, "About Sonicove", "1.0.2 · What’s new"),
             )
-            for (group in listOf(sections.take(3), sections.subList(3, 5), sections.takeLast(1))) {
-                GlassCard(Modifier.fillMaxWidth()) { Column {
-                    group.forEachIndexed { row, (icon, name, detail) ->
-                        if (row > 0) SettingsDivider(56)
-                        val intro = if (firstVisit.value) Modifier.reveal(sections.indexOfFirst { it.second == name }, 7) else Modifier
-                        SettingsAction(icon, name, detail, accent, intro) { tick(); open(name) }
-                    }
-                } }
+            val colors = listOf(accent, LocalCompanionColor.current.value, LocalDetailColor.current.value)
+            Column {
+                sections.forEachIndexed { index, (icon, name, detail) ->
+                    if (index == 3 || index == 5) SettingsBreak(10.dp)
+                    val tint = androidx.compose.ui.graphics.lerp(accent, colors[index % 3], .50f)
+                    val intro = if (firstVisit.value) Modifier.reveal(index, 7) else Modifier
+                    SettingsAction(icon, name, detail, tint, intro) { tick(); open(name) }
+                }
             }
         }
         if (page == "Appearance") {
@@ -178,18 +178,23 @@ internal fun SettingsPage(
                                     ColorSource.Own -> OwnColors(prefs.ownColors) { update(customColorsKey, writeColors(it)) }
                                 }
                             }
+                            SettingsBreak()
                             SettingsGroup {
                                 Text("Background", Modifier.padding(top = 8.dp), fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                                ColorSwatches(listOf("Black" to Color.Black) + AppBackground.entries.map { it.name to it.color },
-                                    if (prefs.amoled) 0 else prefs.background.ordinal + 1) { choice ->
-                                    scope.launch { app.settings.edit {
-                                        it[amoledKey] = choice == 0
-                                        if (choice > 0) it[backgroundKey] = AppBackground.entries[choice - 1].name
-                                    } }
+                                ToggleRow(
+                                    icon = Icons.Rounded.DarkMode,
+                                    title = "AMOLED black",
+                                    subtitle = "Pure black, without the glow or a background color",
+                                    checked = prefs.amoled,
+                                    accent = accent,
+                                    onCheckedChange = { update(amoledKey, it) },
+                                )
+                                ColorSwatches(AppBackground.entries.map { it.name to it.color },
+                                    prefs.background.ordinal, enabled = !prefs.amoled) {
+                                    update(backgroundKey, AppBackground.entries[it].name)
                                 }
-                                Text("Black suits OLED screens and turns the glow off.",
-                                    Modifier.padding(bottom = 6.dp), color = Muted, fontSize = 13.sp)
                             }
+                            SettingsBreak()
                             SettingsSection(Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(vertical = 6.dp)) {
                                     AppearanceChoices("Player glass", GlassStyle.entries, prefs.glassStyle, { it.label }) {
@@ -224,7 +229,7 @@ internal fun SettingsPage(
                                         icon = Icons.Rounded.Waves,
                                         title = "Animated glow",
                                         subtitle = when {
-                                            prefs.amoled -> "Paused while the background is Black"
+                                            prefs.amoled -> "Paused while AMOLED black is on"
                                             !prefs.ambientGlow -> "Turn on Ambient glow first"
                                             !motion -> "Paused while motion is reduced"
                                             else -> "Moves more slowly when paused"
@@ -438,13 +443,11 @@ internal fun SettingsPage(
             else SettingsGroup { counts.forEach { (source, count) ->
                 UsageBar(source, count.countLabel("sound"), count.toFloat() / sounds.size)
             } }
-            GlassCard(Modifier.fillMaxWidth()) {
-                SettingsAction(Icons.Outlined.Download, "Import sounds & view history",
-                    "Add files or check past imports", accent, onClick = openImports)
-            }
+            SettingsAction(Icons.Outlined.Download, "Import sounds & view history",
+                "Add files or check past imports", accent, onClick = openImports)
 
         if (android.os.Build.VERSION.SDK_INT >= 33) {
-            GlassCard(Modifier.fillMaxWidth()) { SettingsAction(Icons.Outlined.Notifications, "Notifications",
+            SettingsAction(Icons.Outlined.Notifications, "Notifications",
                 "Import progress and playback alerts", accent) {
                     if (
                         app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
@@ -458,7 +461,7 @@ internal fun SettingsPage(
                     } else {
                         onRequestNotifications()
                     }
-            } }
+            }
         }
         }
         if (page == "Storage & backup") {
@@ -477,7 +480,7 @@ internal fun SettingsPage(
                 if (totalBytes > 0) 1f - freeBytes.toFloat() / totalBytes else 0f)
             Text("${sounds.size.countLabel("sound")} · ${storageSize(remember(sounds) { sounds.sumOf { it.size } })} in your library",
                 color = Muted, fontSize = 14.sp) }
-            GlassCard(Modifier.fillMaxWidth()) { SettingsAction(Icons.Outlined.CleaningServices, "Clear cache",
+            SettingsAction(Icons.Outlined.CleaningServices, "Clear cache",
                 "${storageSize(cacheBytes)} of temporary exports and waveforms", accent, enabled = !clearing) {
                 clearing = true
                 scope.launch {
@@ -489,7 +492,7 @@ internal fun SettingsPage(
                         refresh++
                     } finally { clearing = false }
                 }
-            } }
+            }
             Text(cacheMessage.ifEmpty { "Clearing the cache keeps your saved sounds." }, color = Muted, fontSize = 13.sp)
             BackupPanel(app) { player?.clearMediaItems() }
         }
@@ -498,11 +501,12 @@ internal fun SettingsPage(
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 AboutMark(accent, motion, prefs.ambientGlow && !prefs.amoled)
                 Text("Sonicove", fontFamily = TronixHeadlineFont, fontSize = 29.sp, fontWeight = FontWeight.Bold)
-                Text("Version 1.0.1", color = accent, fontSize = 14.sp)
+                Text("Version 1.0.2", color = accent, fontSize = 14.sp)
             }
         SectionLabel("What’s new")
         SettingsGroup { for ((version, notes) in listOf(
-            "1.0.1" to "Pick your own three colors for the app, or one of eight new backgrounds. Settings now matches the other tabs, equalizer presets can be deleted and the sleep timer shows the length you chose.",
+            "1.0.2" to "Settings is back to plain rows without cards, and its icons pick up more colors from your artwork. AMOLED black is now a switch above the background colors.",
+            "1.0.1" to "Pick your own three colors for the app, or one of eight new backgrounds. Equalizer presets can be deleted and the sleep timer shows the length you chose.",
             "1.0.0" to "Settings adapts to your artwork. Compare glass finishes, preview the glow and see your equalizer curve. Pull up the mini-player to open Now Playing, and search inside Library without losing your place.",
             "0.9.9" to "The navigation bar slides fully off the screen when it hides, without popping. Effects keeps speed, pitch and the sleep timer, while crossfade and the equalizer are in Settings. Pulling up the mini-player follows your finger all the way, and its cover stays put when you swipe between tracks. Now Playing opens more smoothly, and Artwork corners shows a preview and applies to more covers.",
             "0.9.1" to "One glass style across every screen, simpler imports and an editor that matches the player. Fixes deleted sounds coming back and choosing playlist covers. Backups now keep your settings and covers.",
@@ -519,8 +523,8 @@ internal fun SettingsPage(
             "0.6.1" to "Tronix became Sonicove with a new wave and sun icon.",
             "0.6.0" to "Animated ambient glow and more ways to customize Home and playback.",
         )) {
-            var expanded by rememberSaveable(version) { mutableStateOf(version == "1.0.1") }
-            if (version != "1.0.1") HorizontalDivider(color = Color.White.copy(.09f))
+            var expanded by rememberSaveable(version) { mutableStateOf(version == "1.0.2") }
+            if (version != "1.0.2") HorizontalDivider(color = Color.White.copy(.09f))
             Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(version, Modifier.weight(1f), color = accent, fontWeight = FontWeight.Bold)
@@ -548,10 +552,15 @@ internal fun SectionLabel(text: String, top: androidx.compose.ui.unit.Dp = 10.dp
         fontWeight = FontWeight.SemiBold, fontSize = 19.sp)
 }
 
+/** Separates groups that have no heading of their own. */
 @Composable
-internal fun SettingsDivider(start: Int = 40) {
+private fun SettingsBreak(space: Dp = 0.dp) =
+    HorizontalDivider(Modifier.padding(vertical = space), color = Color.White.copy(.10f))
+
+@Composable
+private fun SettingsDivider() {
     HorizontalDivider(
-        Modifier.padding(start = start.dp),
+        Modifier.padding(start = 40.dp),
         thickness = Dp.Hairline,
         color = Color.White.copy(alpha = .07f),
     )
@@ -605,7 +614,7 @@ internal fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 private fun SettingsSection(modifier: Modifier, content: @Composable BoxScope.() -> Unit) {
-    GlassCard(modifier) { Box(Modifier.padding(horizontal = 16.dp), content = content) }
+    Box(modifier, content = content)
 }
 
 @Composable

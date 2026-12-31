@@ -11,8 +11,8 @@ android {
         applicationId = "com.tronix.app"
         minSdk = 28
         targetSdk = 37
-        versionCode = 27
-        versionName = "1.0.1"
+        versionCode = 28
+        versionName = "1.0.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }

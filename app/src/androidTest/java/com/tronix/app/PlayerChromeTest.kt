@@ -390,7 +390,7 @@ class PlayerChromeTest {
 
             clickAction("Settings")
             clickAction("Appearance")
-            node("Liquid Glass")
+            reach("Liquid Glass")
             saveScreenshot("liquid")
             clickAction("Frosted Glass")
             reach("Player transparency")
@@ -1116,6 +1116,37 @@ class PlayerChromeTest {
 
     private fun textKey(name: String) = androidx.datastore.preferences.core.stringPreferencesKey(name)
 
+    /** On a black page, any card behind a row lights up the empty space after its title. */
+    private fun assertNoCardBehind(label: String) {
+        val title = reach(label)
+        SystemClock.sleep(700)
+        val image = automation.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false)
+        val x = title.right + (24 * density).toInt()
+        val light = (title.top..title.bottom step 4).maxOf { y ->
+            val pixel = image.getPixel(x, y)
+            maxOf(Color.red(pixel), Color.green(pixel), Color.blue(pixel))
+        }
+        assertTrue("$label sits on a card: $light", light <= 3)
+    }
+
+    @Test
+    fun settingsRowsSitDirectlyOnThePage() = withSettings(com.tronix.app.ui.amoledKey.to(true)) {
+        for (row in listOf("Appearance", "Storage & backup", "About Sonicove")) assertNoCardBehind(row)
+        for ((page, rows) in listOf(
+            "Appearance" to listOf("App colors", "Background", "Player glass"),
+            "Playback" to listOf("Crossfade", "Skip silence", "Seek step duration"),
+            "Library" to listOf("Listening statistics", "Show codec badge"),
+            "Downloads & imports" to listOf("Import sounds & view history", "Notifications"),
+            "Storage & backup" to listOf("Clear cache", "Back up library", "Restore"),
+        )) {
+            clickAction(page)
+            node("Back to Settings")
+            for (row in rows) assertNoCardBehind(row)
+            clickTab("Settings")
+            node("About Sonicove")
+        }
+    }
+
     @Test
     fun oneColorReplacesArtworkColors() = withSettings(com.tronix.app.ui.dynamicKey.to(true)) {
         clickAction("Appearance")
@@ -1183,11 +1214,26 @@ class PlayerChromeTest {
         com.tronix.app.ui.ambientGlowKey.to(false), com.tronix.app.ui.amoledKey.to(true),
     ) {
         assertTrue("Starts black", edge().sum() < 3f)
+        fun canPick(label: String): Boolean {
+            if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            val choice = generateSequence(accessibilityNode(label)) { it.parent }.take(3).firstOrNull { it.isCheckable || it.isClickable }
+            return choice?.isEnabled == true
+        }
         clickAction("Appearance")
+        reach("AMOLED black")
         reach("Midnight")
+        assertNull("Black is a switch, not a color", bounds("Black"))
+        assertFalse("Colors are locked while AMOLED black is on", canPick("Midnight"))
+        clickAction("AMOLED black")
+        await("AMOLED black is off") { saved()[com.tronix.app.ui.amoledKey] == false }
+        await("colors unlock") { canPick("Midnight") }
         clickAction("Midnight")
         await("background is saved") { saved()[textKey("background")] == "Midnight" }
-        assertEquals("Black is off", false, saved()[com.tronix.app.ui.amoledKey])
+        clickAction("AMOLED black")
+        await("colors lock again") { saved()[com.tronix.app.ui.amoledKey] == true && !canPick("Midnight") }
+        assertEquals("The color is remembered", "Midnight", saved()[textKey("background")])
+        clickAction("AMOLED black")
+        await("AMOLED black is off again") { saved()[com.tronix.app.ui.amoledKey] == false }
         clickAction("Home")
         val (red, _, blue) = edge()
         assertTrue("Home turns blue: $red, $blue", blue > red + 8)
@@ -1289,7 +1335,7 @@ class PlayerChromeTest {
             node("Restore")
             back()
             clickAction("About Sonicove")
-            node("Version 1.0.1")
+            node("Version 1.0.2")
             node("What’s new")
         } finally {
             app.settings.edit { if (before == null) it.remove(timer) else it[timer] = before }

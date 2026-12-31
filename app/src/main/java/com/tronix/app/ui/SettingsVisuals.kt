@@ -158,15 +158,16 @@ internal fun SettingsAction(
         if (LocalMotion.current) spring(.77f, 740f) else snap(), label = "Settings press")
     Row(modifier.fillMaxWidth().heightIn(min = 72.dp)
         .graphicsLayer { alpha = if (enabled) 1f else .48f; scaleX = 1f - amount.value * .022f; scaleY = scaleX }
+        .clip(RoundedCornerShape(18.dp))
         .clickable(touch, androidx.compose.foundation.LocalIndication.current, enabled = enabled, onClick = onClick)
-        .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, Modifier.size(24.dp), tint = tint)
-        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-            Text(title, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium)
+        .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(26.dp), tint = lerp(tint, Color.White, .19f))
+        Column(Modifier.weight(1f).padding(horizontal = 18.dp)) {
+            Text(title, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(3.dp))
             Text(detail, color = Color.White.copy(.68f), fontSize = 14.sp, lineHeight = 18.sp)
         }
-        Icon(Icons.Rounded.ChevronRight, null, Modifier.size(19.dp).graphicsLayer {
+        Icon(Icons.Rounded.ChevronRight, null, Modifier.padding(end = 5.dp).size(19.dp).graphicsLayer {
             translationX = amount.value * 5.dp.toPx()
         }, tint = Muted)
     }

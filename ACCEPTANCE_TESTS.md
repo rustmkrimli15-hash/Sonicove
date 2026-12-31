@@ -1,5 +1,13 @@
 # Acceptance tests
 
+## Sonicove 1.0.2
+
+- All 13 JVM tests passed. Android lint reported 0 errors and 39 warnings. All 38 Android 15 x86_64 debug instrumentation checks passed in one run on the released source, including local soundtrack preservation, backup and native extractor startup. No live TikTok import was attempted.
+- A new check that Settings rows sit directly on the page failed on 1.0.1 and passed after the cards were removed. The background check was rewritten for the AMOLED black switch, and failed before the switch existed.
+- An earlier full run, before the switch was added, passed 36 of 38. Both failures were in the checks: one expected Liquid Glass without scrolling, the other expected an empty library.
+- The optimized APK is 1.0.2 (28) with ARM64 and x86_64 libraries, an intact ZIP, and the same permissions and signing certificate as 1.0.1. Installed it over 1.0.1 on the Android 15 emulator without a crash. With AMOLED black on, tapping Midnight changed nothing. With it off, Midnight was applied.
+- Reviewed the Settings list, all six pages, the four Appearance tabs, My colors and the Effects sheet by eye in debug builds. Frame timing, large text, physical phones and older Android versions were not tested for this release.
+
 ## Sonicove 1.0.1
 
 - All 13 JVM tests passed. Android lint reported 0 errors and 39 warnings. All 37 Android 15 x86_64 debug instrumentation checks passed in one run on the released source, including local soundtrack preservation, backup and native extractor startup. No live TikTok import was attempted.

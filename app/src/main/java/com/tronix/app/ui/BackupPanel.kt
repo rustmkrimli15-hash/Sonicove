@@ -30,13 +30,10 @@ fun BackupPanel(app: Tronix, onReplace: () -> Unit) {
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { pending = it }
     SectionLabel("Local backup")
     val tint = MaterialTheme.colorScheme.primary
-    GlassCard(Modifier.fillMaxWidth()) { Column {
     SettingsAction(Icons.Outlined.Backup, "Back up library", "Save sounds, playlists and settings to a file",
         tint, enabled = !running) { save.launch("Library.tronixbackup") }
-    SettingsDivider(56)
     SettingsAction(Icons.Outlined.Restore, "Restore", "Merge or replace your library from a backup",
         tint, enabled = !running) { open.launch(arrayOf("*/*")) }
-    } }
     if (running) TextButton(onClick = task::cancel) { Text("Cancel") }
     if (status.isNotBlank()) Text(status, Modifier.padding(bottom = 8.dp), color = Muted)
     pending?.let { uri ->
