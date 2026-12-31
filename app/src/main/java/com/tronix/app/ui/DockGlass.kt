@@ -47,7 +47,7 @@ internal fun Modifier.dockBackdrop(
     if (!enabled || android.os.Build.VERSION.SDK_INT < 31) return this
     val page = rememberGraphicsLayer()
     val glass = rememberGraphicsLayer()
-    val ground = if (LocalAppearance.current.amoled) Color.Black else Obsidian
+    val ground = LocalAppearance.current.ground
     val frosted = LocalAppearance.current.glassStyle == GlassStyle.Frosted
     val blur by androidx.compose.animation.core.animateFloatAsState(
         if (frosted) 22f else 6.5f,

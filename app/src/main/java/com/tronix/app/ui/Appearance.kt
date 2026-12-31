@@ -29,6 +29,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -47,6 +50,9 @@ internal val transparencyKey = floatPreferencesKey("glassTransparency")
 internal val glassKey = stringPreferencesKey("glassIntensity")
 internal val densityKey = stringPreferencesKey("interfaceDensity")
 internal val accentThemeKey = stringPreferencesKey("accentTheme")
+internal val backgroundKey = stringPreferencesKey("background")
+internal val customPaletteKey = booleanPreferencesKey("customPalette")
+internal val customColorsKey = stringPreferencesKey("customColors")
 internal val glowLevelKey = floatPreferencesKey("glowLevel")
 internal val glowPeriodKey = intPreferencesKey("glowPeriodMs")
 internal val driftKey = booleanPreferencesKey("animatedGlow")
@@ -54,6 +60,7 @@ internal val nameKey = stringPreferencesKey("displayName")
 internal val sectionsKey = stringSetPreferencesKey("hiddenSections")
 internal val fadeKey = intPreferencesKey("crossfadeSeconds")
 internal val timerKey = longPreferencesKey("sleepUntil")
+internal val timerLengthKey = intPreferencesKey("sleepMinutes")
 internal val eqKey = stringPreferencesKey("eqBands")
 internal val presetsKey = stringSetPreferencesKey("eqPresets")
 internal val ambientGlowKey = booleanPreferencesKey("ambientGlow")
@@ -79,6 +86,7 @@ internal val playlistArtworkKey = stringSetPreferencesKey("playlistArtwork")
 /** Choices that belong in a backup. A running sleep timer is a moment, not a preference. */
 internal val portableSettings: Map<String, Preferences.Key<*>> = listOf(
     amoledKey, dynamicKey, motionKey, glassStyleKey, transparencyKey, glassKey, densityKey, accentThemeKey,
+    backgroundKey, customPaletteKey, customColorsKey,
     glowLevelKey, glowPeriodKey, driftKey, nameKey, sectionsKey, fadeKey, eqKey, presetsKey, ambientGlowKey,
     coverStyleKey, skipSilenceKey, defaultSpeedKey, seekStepKey, remainingTimeKey, keepScreenOnKey,
     resumePositionKey, defaultSortKey, defaultGridKey, showCodecBadgeKey, showFileSizeKey, confirmDeleteKey,
@@ -116,6 +124,39 @@ internal enum class AccentTheme(val label: String, val color: Color, val onColor
     Emerald("Emerald", Color(0xFF91F0C0), Color(0xFF0A2B1B)),
 }
 
+/** Where the app's three colors come from. */
+internal enum class ColorSource(val label: String) {
+    Artwork("Artwork"), Single("One color"), Own("My colors"),
+}
+
+internal enum class AppBackground(val color: Color) {
+    Obsidian(com.tronix.app.ui.Obsidian),
+    Slate(Color(0xFF161B21)),
+    Midnight(Color(0xFF081330)),
+    Indigo(Color(0xFF151038)),
+    Ocean(Color(0xFF05202A)),
+    Forest(Color(0xFF0A2015)),
+    Plum(Color(0xFF240E2C)),
+    Wine(Color(0xFF2A0C16)),
+    Cocoa(Color(0xFF21150D)),
+}
+
+internal val defaultOwnColors = listOf(Color(0xFFD6C8FF), Color(0xFF8BE3FF), Color(0xFFFFB2D1))
+
+/** Accents are also text on a dark page, so dark picks are lightened until they can be read. */
+internal fun ownColor(hue: Float, strength: Float): Color {
+    var color = Color.hsv(hue.mod(360f), strength.coerceIn(0f, 1f), 1f)
+    while (color.luminance() < .36f) color = lerp(color, Color.White, .06f)
+    return color
+}
+
+internal fun writeColors(colors: List<Color>) =
+    colors.joinToString(",") { "#%06X".format(java.util.Locale.ROOT, it.toArgb() and 0xFFFFFF) }
+
+internal fun readColors(text: String?): List<Color> = text?.split(",")
+    ?.mapNotNull { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() }
+    ?.takeIf { it.size == 3 } ?: defaultOwnColors
+
 internal enum class CoverStyle(
     val label: String,
     val rowRadius: Int,
@@ -142,6 +183,7 @@ internal data class TronixPrefs(
     val hidden: Set<String> = emptySet(),
     val fade: Int = 0,
     val sleepUntil: Long = 0,
+    val sleepMinutes: Int = -1,
     val eq: String = "",
     val presets: Set<String> = emptySet(),
     val ambientGlow: Boolean = true,
@@ -157,7 +199,18 @@ internal data class TronixPrefs(
     val showCodecBadge: Boolean = true,
     val showFileSize: Boolean = false,
     val confirmDelete: Boolean = true,
-)
+    val background: AppBackground = AppBackground.Obsidian,
+    val customPalette: Boolean = false,
+    val ownColors: List<Color> = defaultOwnColors,
+) {
+    val ground: Color get() = if (amoled) Color.Black else background.color
+    val colorSource: ColorSource get() = when {
+        dynamic -> ColorSource.Artwork
+        customPalette -> ColorSource.Own
+        else -> ColorSource.Single
+    }
+    val onAccent: Color get() = if (colorSource == ColorSource.Single) accentTheme.onColor else Color(0xFF17131F)
+}
 
 internal val speedChoices = listOf(.5f, .75f, .9f, 1f, 1.1f, 1.25f, 1.5f, 1.75f, 2f)
 internal val seekChoices = listOf(5, 10, 15, 20, 30, 60)

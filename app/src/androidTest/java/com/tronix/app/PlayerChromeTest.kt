@@ -393,6 +393,7 @@ class PlayerChromeTest {
             node("Liquid Glass")
             saveScreenshot("liquid")
             clickAction("Frosted Glass")
+            reach("Player transparency")
             moveSlider(1f, .8f)
             kotlinx.coroutines.withTimeout(6000) {
                 app.settings.data.first { it[transparencyKey] == .8f && it[glassStyleKey] == "Frosted" }
@@ -424,6 +425,7 @@ class PlayerChromeTest {
                 }
             await("density survives recreation") { selected("Compact") }
             clickAction("Colors")
+            reach("Subtle")
             await("glass survives recreation") { selected("Subtle") && selected("Frosted Glass") }
         } finally {
             onMain {
@@ -1057,6 +1059,191 @@ class PlayerChromeTest {
         }
     }
 
+    /** Runs a check inside Settings with chosen values, then puts the old ones back. */
+    private fun withSettings(vararg start: androidx.datastore.preferences.core.Preferences.Pair<*>, check: () -> Unit) = runBlocking<Unit> {
+        val before = app.settings.data.first()
+        app.settings.edit { it.putAll(*start) }
+        val activity = openApp()
+        try {
+            clickAction("Settings")
+            node("About Sonicove")
+            check()
+        } finally {
+            app.settings.edit { now ->
+                now.clear()
+                @Suppress("UNCHECKED_CAST")
+                before.asMap().forEach { (key, value) -> now[key as androidx.datastore.preferences.core.Preferences.Key<Any>] = value }
+            }
+            onMain { activity.finish() }
+        }
+    }
+
+    private fun saved() = runBlocking { app.settings.data.first() }
+
+    private fun reach(label: String): Rect {
+        // Let the page finish opening before deciding that it needs a scroll.
+        SystemClock.sleep(900)
+        var last: Rect? = null
+        repeat(12) {
+            if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            // Behind the navigation bar is not reached yet, unless the page cannot scroll further.
+            val now = bounds(label)
+            val clear = inst.targetContext.resources.displayMetrics.heightPixels - 150 * density
+            if (now != null && (now.bottom < clear || now == last)) return now
+            last = now
+            drag(Rect(0, 0, inst.targetContext.resources.displayMetrics.widthPixels,
+                inst.targetContext.resources.displayMetrics.heightPixels), -260 * density)
+            SystemClock.sleep(350)
+        }
+        return node(label)
+    }
+
+    @Test
+    fun settingsSharesTheHeaderAndItsTabReturnsToTheList() = withSettings {
+        node("SONICOVE")
+        val title = node("Settings")
+        assertTrue("The title sits below the shared header", title.top >= node("SONICOVE").bottom)
+        clickAction("Library")
+        node("Back to Settings")
+        clickTab("Settings")
+        clickAction("Storage & backup")
+        node("Device storage")
+        node("SONICOVE")
+        clickTab("Settings")
+        node("About Sonicove")
+        assertNull("The open page closes", bounds("Device storage"))
+    }
+
+    private fun textKey(name: String) = androidx.datastore.preferences.core.stringPreferencesKey(name)
+
+    @Test
+    fun oneColorReplacesArtworkColors() = withSettings(com.tronix.app.ui.dynamicKey.to(true)) {
+        clickAction("Appearance")
+        reach("One color")
+        assertNull("Swatches appear once they apply", bounds("Rose"))
+        clickAction("One color")
+        reach("Rose")
+        clickAction("Rose")
+        await("accent is saved") { saved()[textKey("accentTheme")] == "Rose" }
+        assertEquals(false, saved()[com.tronix.app.ui.dynamicKey])
+    }
+
+    @Test
+    fun ownColorsCanBeMixedOneByOne() {
+        val colors = textKey("customColors")
+        withSettings(com.tronix.app.ui.dynamicKey.to(true), colors.to("#FFB2D1,#8BE3FF,#FFCF8B")) {
+            clickAction("Appearance")
+            reach("My colors")
+            clickAction("My colors")
+            await("own colors are on") {
+                saved()[booleanPreferencesKey("customPalette")] == true && saved()[com.tronix.app.ui.dynamicKey] == false
+            }
+            reach("Second color")
+            clickAction("Second color")
+            reach("Hue color")
+            moveSlider(360f, 120f)
+            await("only the second color changes") {
+                val now = saved()[colors].orEmpty().split(",")
+                now.size == 3 && now[0] == "#FFB2D1" && now[1] != "#8BE3FF" && now[2] == "#FFCF8B"
+            }
+            val green = Color.parseColor(saved()[colors]!!.split(",")[1])
+            assertTrue("Hue 120 is green", Color.green(green) > Color.red(green) && Color.green(green) > Color.blue(green))
+        }
+    }
+
+    /** Average light along the right edge, where no page puts content. */
+    private fun edge(): FloatArray {
+        SystemClock.sleep(1300)
+        val image = automation.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false)
+        val sum = FloatArray(3)
+        var count = 0
+        for (y in image.height / 10 until image.height * 7 / 10 step 9) for (x in image.width - 16 until image.width - 4 step 3) {
+            val pixel = image.getPixel(x, y)
+            sum[0] += Color.red(pixel).toFloat(); sum[1] += Color.green(pixel).toFloat(); sum[2] += Color.blue(pixel).toFloat()
+            count++
+        }
+        return FloatArray(3) { sum[it] / count }
+    }
+
+    @Test
+    fun settingsBackgroundIsAsBrightAsTheOtherTabs() = withSettings(
+        com.tronix.app.ui.ambientGlowKey.to(true), com.tronix.app.ui.amoledKey.to(false), com.tronix.app.ui.driftKey.to(false),
+    ) {
+        val settings = edge().sum()
+        for (tab in listOf("Home", "Library", "Playlists")) {
+            clickAction(tab)
+            val other = edge().sum()
+            Log.i("TronixDock", "light: Settings $settings, $tab $other")
+            assertEquals("Settings matches $tab", other, settings, other * .06f)
+        }
+    }
+
+    @Test
+    fun backgroundColorChangesTheWholeApp() = withSettings(
+        com.tronix.app.ui.ambientGlowKey.to(false), com.tronix.app.ui.amoledKey.to(true),
+    ) {
+        assertTrue("Starts black", edge().sum() < 3f)
+        clickAction("Appearance")
+        reach("Midnight")
+        clickAction("Midnight")
+        await("background is saved") { saved()[textKey("background")] == "Midnight" }
+        assertEquals("Black is off", false, saved()[com.tronix.app.ui.amoledKey])
+        clickAction("Home")
+        val (red, _, blue) = edge()
+        assertTrue("Home turns blue: $red, $blue", blue > red + 8)
+    }
+
+    @Test
+    fun runningSleepTimerShowsTheChosenLength() = withSettings(com.tronix.app.ui.timerKey.to(0L)) {
+        clickAction("Playback")
+        clickAction("30 min")
+        await("30 min is highlighted") {
+            if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            generateSequence(accessibilityNode("30 min")) { it.parent }.take(3).any { it.isChecked || it.isSelected }
+        }
+        clickAction("Off")
+        await("timer is off") { saved()[com.tronix.app.ui.timerKey] == 0L }
+    }
+
+    @Test
+    fun equalizerPresetsCanBeDeletedAndKeepBuiltInNames() {
+        val presets = com.tronix.app.ui.presetsKey
+        withSettings(presets.to(setOf("Mine:1,2,3,4,5"))) {
+            clickAction("Playback")
+            reach("Preset name")
+            setText("Preset name", "flat")
+            node("Flat, Bass and Voice are built in")
+            setText("Flat, Bass and Voice are built in", "Night")
+            clickAction("Save preset")
+            await("preset is saved") { saved()[presets].orEmpty().any { it.startsWith("Night:") } }
+            reach("Delete preset Mine")
+            clickAction("Delete preset Mine")
+            await("only the other preset stays") { saved()[presets].orEmpty().map { it.substringBefore(':') } == listOf("Night") }
+        }
+    }
+
+    @Test
+    fun presetNameAndSaveStayAboveTheKeyboard() = withSettings {
+        clickAction("Playback")
+        reach("Preset name")
+        SystemClock.sleep(500)
+        tap(node("Preset name"))
+        fun keyboard() = automation.windows.firstOrNull {
+            it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD
+        }?.let { window -> Rect().also(window::getBoundsInScreen) }
+        automation.serviceInfo = automation.serviceInfo.apply {
+            flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        }
+        await("keyboard opens") { keyboard() != null }
+        SystemClock.sleep(900)
+        if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+        saveScreenshot("preset-keyboard")
+        val save = node("Save preset")
+        assertTrue("Save stays above the keyboard: $save, ${keyboard()}", save.bottom <= keyboard()!!.top)
+        assertNull("The navigation bar does not cover the field", bounds("Quick search"))
+        back()
+    }
+
     @Test
     fun effectsHoldsOnlySpeedPitchAndSleepTimer() = runBlocking<Unit> {
         val timer = androidx.datastore.preferences.core.longPreferencesKey("sleepUntil")
@@ -1077,7 +1264,7 @@ class PlayerChromeTest {
             node("Sleep timer")
             SystemClock.sleep(600)
             saveScreenshot("effects-trimmed")
-            assertNull("Crossfade lives in Settings", bounds("Crossfade · ordered playback"))
+            assertNull("Crossfade lives in Settings", bounds("Crossfade"))
             assertNull("The equalizer lives in Settings", bounds("Equalizer"))
             val start = System.currentTimeMillis()
             clickAction("15 min")
@@ -1093,7 +1280,7 @@ class PlayerChromeTest {
             clickAction("Settings")
             clickAction("Playback")
             node("Sleep timer")
-            node("Crossfade · ordered playback")
+            node("Crossfade")
             node("Equalizer")
             clickAction("Back to Settings")
             clickAction("Storage & backup")
@@ -1102,7 +1289,7 @@ class PlayerChromeTest {
             node("Restore")
             back()
             clickAction("About Sonicove")
-            node("Version 1.0.0")
+            node("Version 1.0.1")
             node("What’s new")
         } finally {
             app.settings.edit { if (before == null) it.remove(timer) else it[timer] = before }

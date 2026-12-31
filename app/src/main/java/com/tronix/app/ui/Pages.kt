@@ -416,7 +416,7 @@ internal fun Home(
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "My Favourites",
+                        "Liked Sounds",
                         fontFamily = TronixHeadlineFont,
                         fontSize = 19.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -775,7 +775,7 @@ fun ImportPage(
                     }
                     Text("Audio or video from this device", color = Muted, fontSize = 13.sp,
                         modifier = Modifier.padding(top = 6.dp, bottom = 18.dp))
-                    Label("TikTok video")
+                    SectionLabel("TikTok video")
                 }
             }
         }
@@ -804,7 +804,7 @@ fun ImportPage(
         }
         item {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Label("Import history")
+                SectionLabel("Import history", top = 0.dp)
                 Spacer(Modifier.weight(1f))
                 if (history.any { it.status !in listOf("Queued", "Importing") })
                     TextButton(onClick = clearHistory) { Text("Clear history") }

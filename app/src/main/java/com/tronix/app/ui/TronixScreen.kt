@@ -108,6 +108,10 @@ fun TronixScreen(
                 showCodecBadge = p[showCodecBadgeKey] ?: true,
                 showFileSize = p[showFileSizeKey] ?: false,
                 confirmDelete = p[confirmDeleteKey] ?: true,
+                sleepMinutes = p[timerLengthKey] ?: -1,
+                background = AppBackground.entries.find { it.name == p[backgroundKey] } ?: AppBackground.Obsidian,
+                customPalette = p[customPaletteKey] ?: false,
+                ownColors = readColors(p[customColorsKey]),
             )
         }
     }.collectAsState(null)
@@ -116,8 +120,6 @@ fun TronixScreen(
     if (opening && incoming.isEmpty() && openPlayerSignal.isEmpty()) {
         LaunchIntro(initialPrefs != null && initialSounds != null && initialPlaylists != null, prefs.reduceMotion) { opening = false }
     }
-    val black = prefs.amoled
-    val dynamic = prefs.dynamic
     val reduced = prefs.reduceMotion
     val density = prefs.density
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -173,7 +175,12 @@ fun TronixScreen(
     }
     val artwork = rememberPlayerArtwork(current)
     val motion = !reduced && (scope.coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) > 0f
-    val themeAccent = if (dynamic) artwork?.tint ?: prefs.accentTheme.color else prefs.accentTheme.color
+    val (themeAccent, themeCompanion, themeDetail) = when (prefs.colorSource) {
+        ColorSource.Artwork -> listOf(artwork?.tint ?: prefs.accentTheme.color,
+            artwork?.companion ?: Color(0xFF82DADA), artwork?.detail ?: Color(0xFFEE98C2))
+        ColorSource.Single -> List(3) { prefs.accentTheme.color }
+        ColorSource.Own -> prefs.ownColors
+    }
     val animatedAccent = androidx.compose.animation.animateColorAsState(
         themeAccent,
         if (motion) androidx.compose.animation.core.tween(510) else androidx.compose.animation.core.snap(),
@@ -211,6 +218,7 @@ fun TronixScreen(
             override fun handleOnBackPressed() = goBack()
         }
     }
+    var settingsPage by rememberSaveable { mutableStateOf("") }
     fun show(destination: String) {
         collapseToMini = false
         if (destination != "Library") { searching = false; query = "" }
@@ -394,13 +402,13 @@ fun TronixScreen(
         }
         if (pendingDelete == id) pendingDelete = ""
     }
-    val bg = if (black) Color.Black else Obsidian
+    val bg = prefs.ground
     val companion = androidx.compose.animation.animateColorAsState(
-        if (dynamic) artwork?.companion ?: Color(0xFF82DADA) else prefs.accentTheme.color,
+        themeCompanion,
         if (motion) tween(390) else androidx.compose.animation.core.snap(), label = "Secondary artwork color",
     )
     val detail = androidx.compose.animation.animateColorAsState(
-        if (dynamic) artwork?.detail ?: Color(0xFFEE98C2) else prefs.accentTheme.color,
+        themeDetail,
         if (motion) tween(390) else androidx.compose.animation.core.snap(), label = "Artwork detail",
     )
     var glassPreview by remember(prefs.transparency, page) { mutableStateOf<Float?>(null) }
@@ -423,7 +431,7 @@ fun TronixScreen(
             headlineSmall = type.headlineSmall.copy(fontFamily = TronixHeadlineFont, fontWeight = FontWeight.Bold),
         ) },
         colorScheme =
-            tronixColors(themeAccent, prefs.accentTheme.onColor, bg)
+            tronixColors(themeAccent, prefs.onAccent, bg)
     ) {
         Surface(
             color = Color.Transparent,
@@ -441,6 +449,7 @@ fun TronixScreen(
                 open = ::openPlayer,
                 close = ::back,
                 navigate = { destination ->
+                    if (destination == "Settings" && basePage == "Settings") settingsPage = ""
                     show(destination)
                     if (hasFloatingNavigation(destination)) collection = ""
                 },
@@ -476,12 +485,15 @@ fun TronixScreen(
                 },
             ) {
                 val playlistDetail = basePage == "Playlists" && collection.isNotEmpty()
-                if (basePage != "Settings" && (!searching || inlineSearch)) Row(
+                val settingsDetail = basePage == "Settings" && settingsPage.isNotEmpty()
+                if (!searching || inlineSearch) Row(
                     Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (playlistDetail)
                         Action(Icons.AutoMirrored.Rounded.ArrowBack, "All playlists") { collection = "" }
+                    if (settingsDetail)
+                        Action(Icons.AutoMirrored.Rounded.ArrowBack, "Back to Settings") { settingsPage = "" }
                     if (basePage in listOf("Import", "Queue", "Editor"))
                         Action(Icons.AutoMirrored.Rounded.ArrowBack, "Back") { back() }
                     if (basePage == "Home") {
@@ -511,12 +523,12 @@ fun TronixScreen(
                             }
                         }
                     }
-                    if (!playlistDetail && !notificationsGranted && android.os.Build.VERSION.SDK_INT >= 33) {
+                    if (!playlistDetail && !settingsDetail && !notificationsGranted && android.os.Build.VERSION.SDK_INT >= 33) {
                         Action(Icons.Rounded.NotificationsNone, "Enable notifications") {
                             notificationPrompt.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                         }
                     }
-                    if (!playlistDetail && basePage != "Import")
+                    if (!playlistDetail && !settingsDetail && basePage != "Import")
                         Action(Icons.Rounded.AddCircleOutline, "Import sounds") { show("Import") }
                 }
                 Box(Modifier.weight(1f)) {
@@ -681,7 +693,7 @@ fun TronixScreen(
                                                         onClick = ::toggle,
                                                         shape = androidx.compose.foundation.shape.CircleShape,
                                                         color = accent,
-                                                        contentColor = prefs.accentTheme.onColor,
+                                                        contentColor = prefs.onAccent,
                                                         modifier = Modifier.padding(end = 4.dp).size(40.dp),
                                                     ) {
                                                         Box(contentAlignment = Alignment.Center) {
@@ -717,14 +729,8 @@ fun TronixScreen(
                             }
                         "Settings" ->
                             SettingsPage(
-                                actions = {
-                                    if (!notificationsGranted && android.os.Build.VERSION.SDK_INT >= 33) {
-                                        Action(Icons.Rounded.NotificationsNone, "Enable notifications") {
-                                            notificationPrompt.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                                        }
-                                    }
-                                    Action(Icons.Rounded.AddCircleOutline, "Import sounds") { show("Import") }
-                                },
+                                destination = settingsPage,
+                                open = { settingsPage = it },
                                 previewGlass = { glassPreview = it },
                                 app = app,
                                 prefs = prefs,
@@ -782,7 +788,7 @@ fun TronixScreen(
                                         }
                                     }
                                     item {
-                                        Label("Smart playlists")
+                                        SectionLabel("Smart playlists")
                                         CollectionRow(
                                             "Liked Sounds",
                                             sounds.count { it.liked },
@@ -798,7 +804,7 @@ fun TronixScreen(
                                     }
                                     if (playlists.isNotEmpty()) item {
                                         Spacer(Modifier.height(12.dp))
-                                        Label("Your playlists")
+                                        SectionLabel("Your playlists")
                                     }
                                     items(playlists, key = { it.id }) { p ->
                                         CollectionRow(

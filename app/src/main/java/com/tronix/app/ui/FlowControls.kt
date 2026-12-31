@@ -3,6 +3,8 @@ package com.tronix.app.ui
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
@@ -12,6 +14,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.datastore.preferences.core.*
 import com.tronix.app.Tronix
 import kotlinx.coroutines.*
+
+private val builtInPresets = listOf("Flat", "Bass", "Voice")
 
 @Composable
 internal fun SleepTimer(app: Tronix, prefs: TronixPrefs) {
@@ -24,10 +28,11 @@ internal fun SleepTimer(app: Tronix, prefs: TronixPrefs) {
         }
     }
     AppearanceChoices("Sleep timer" + if (prefs.sleepUntil > now) " · " + time(prefs.sleepUntil-now) else "",
-        listOf(0,15,30,45,60,90), if (prefs.sleepUntil > now) -1 else 0,
+        listOf(0,15,30,45,60,90), if (prefs.sleepUntil > now) prefs.sleepMinutes else 0,
         { if (it == 0) "Off" else "$it min" }) { minutes ->
         scope.launch { app.settings.edit {
             it[timerKey] = if (minutes == 0) 0L else System.currentTimeMillis() + minutes * 60000L
+            it[timerLengthKey] = minutes
         } }
     }
 }
@@ -40,11 +45,13 @@ internal fun AudioOptions(app: Tronix, prefs: TronixPrefs) {
     }
     SettingsGroup {
         SleepTimer(app, prefs)
-        AppearanceChoices("Crossfade · ordered playback", listOf(0,2,4,6), prefs.fade,
+        AppearanceChoices("Crossfade", listOf(0,2,4,6), prefs.fade,
             { if (it == 0) "Off" else "$it s" }) { save(fadeKey, it) }
+        Text("Blends one track into the next. Works while shuffle and repeat are off.",
+            Modifier.padding(bottom = 6.dp), color = Muted, fontSize = 13.sp)
     }
+    SectionLabel("Equalizer")
     SettingsGroup {
-        SectionLabel("Equalizer")
         var levels by remember(prefs.eq) {
             mutableStateOf(prefs.eq.split(",").mapNotNull { it.toIntOrNull() }.takeIf { it.size == 5 } ?: List(5) { 0 })
         }
@@ -67,11 +74,21 @@ internal fun AudioOptions(app: Tronix, prefs: TronixPrefs) {
         }
         HorizontalDivider(color = Color.White.copy(.09f))
         var name by remember { mutableStateOf("") }
-        GlassField(name, { name = it.replace(":", "").take(24) }, "Preset name")
-        QuietButton(enabled = name.isNotBlank(), onClick = {
-            save(presetsKey, prefs.presets.filterNot { it.substringBefore(':') == name.trim() }.toSet() +
-                (name.trim()+":"+levels.joinToString(",")))
-            name = ""
-        }) { Text("Save preset") }
+        val taken = builtInPresets.any { it.equals(name.trim(), ignoreCase = true) }
+        GlassField(name, { name = it.replace(":", "").take(24) },
+            if (taken) "Flat, Bass and Voice are built in" else "Preset name", trailingIcon = {
+            TextButton(enabled = name.isNotBlank() && !taken, onClick = {
+                save(presetsKey, prefs.presets.filterNot { it.substringBefore(':') == name.trim() }.toSet() +
+                    (name.trim() + ":" + levels.joinToString(",")))
+                name = ""
+            }, modifier = Modifier.semantics { contentDescription = "Save preset" }) { Text("Save") }
+        })
+        prefs.presets.sorted().forEach { preset ->
+            val label = preset.substringBefore(':')
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Action(Icons.Outlined.DeleteOutline, "Delete preset $label") { save(presetsKey, prefs.presets - preset) }
+            }
+        }
     }
 }

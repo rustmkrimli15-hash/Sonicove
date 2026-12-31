@@ -1,5 +1,13 @@
 # Acceptance tests
 
+## Sonicove 1.0.1
+
+- All 13 JVM tests passed. Android lint reported 0 errors and 39 warnings. All 37 Android 15 x86_64 debug instrumentation checks passed in one run on the released source, including local soundtrack preservation, backup and native extractor startup. No live TikTok import was attempted.
+- Eight new checks failed on 1.0.0 before the changes and passed after them. They cover the shared header and returning to the Settings list, One color, My colors, background brightness, background color, the running sleep timer, deleting equalizer presets and typing a preset name above the keyboard. The average light along the right screen edge was 45.7 in Settings and 56.1 on Home. It is now 56.1 in Settings, Home, Library and Playlists.
+- Earlier full runs had one or two failures. The transparency check had to scroll further, because the color choices now come first. The preset check read a field that was partly behind the navigation bar. The warning about built-in preset names moved into the field label so that it cannot be hidden.
+- The optimized APK is 1.0.1 (27) with ARM64 and x86_64 libraries, an intact ZIP, and the same permissions and signing certificate as 1.0.0. Installed it over 1.0.0 on the Android 15 emulator. On an optimized build that differed only in the spacing of one Import heading, imported a local file, played it and checked Settings, the three color choices and the sleep timer without a crash.
+- Reviewed all Settings pages except Downloads & imports by eye, two of the new backgrounds, and Settings at 320 × 569 with 130% text. Frame timing, physical phones and older Android versions were not tested.
+
 ## Sonicove 1.0.0
 
 - All 13 JVM tests and all 29 Android 15 x86_64 debug instrumentation tests passed in one run per suite. The Android run covered local soundtrack preservation, repeat and A–B preview, search, playlist selection, Settings navigation, both glass styles and native extractor startup. No live TikTok import was attempted. Tests now wait for the displayed trim range and refresh stale accessibility nodes while navigating.

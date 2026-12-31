@@ -59,7 +59,8 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun SettingsPage(
-    actions: @Composable RowScope.() -> Unit,
+    destination: String,
+    open: (String) -> Unit,
     previewGlass: (Float?) -> Unit,
     app: Tronix,
     prefs: TronixPrefs,
@@ -89,7 +90,6 @@ internal fun SettingsPage(
 
     val tick = rememberTick()
     val menuScroll = rememberScrollState()
-    var destination by rememberSaveable { mutableStateOf("") }
     val revealDock = LocalRevealDock.current
     LaunchedEffect(destination) { revealDock() }
     val navigation = remember { SeekableTransitionState(destination) }
@@ -100,7 +100,7 @@ internal fun SettingsPage(
     androidx.activity.compose.PredictiveBackHandler(visible && destination.isNotEmpty()) { events ->
         try {
             events.collect { if (motion) navigation.seekTo(it.progress.coerceIn(0f, 1f), "") }
-            destination = ""
+            open("")
         } catch (cancelled: CancellationException) {
             scope.launch { navigation.animateTo(destination) }
             throw cancelled
@@ -117,56 +117,40 @@ internal fun SettingsPage(
         }
     }) { page ->
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = if (page.isEmpty()) 22.dp else 8.dp,
-            end = 10.dp, top = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (page.isNotEmpty()) {
-                IconButton(onClick = { destination = "" }) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to Settings")
-                }
-            }
-            Text(page.ifEmpty { "Settings" }, Modifier.weight(1f),
-                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                fontFamily = TronixHeadlineFont, fontWeight = FontWeight.Bold,
-                letterSpacing = (-.6).sp,
-                fontSize = if (page.isEmpty()) 32.sp else 23.sp,
-                lineHeight = if (page.isEmpty()) 38.sp else 27.sp)
-            if (page.isEmpty()) actions()
-        }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val appearance = page == "Appearance"
     val screen = androidx.compose.ui.platform.LocalConfiguration.current
-    val pin = appearance && screen.screenHeightDp >= 700 && LocalDensity.current.fontScale <= 1.3f
+    val pin = appearance && screen.screenHeightDp >= 780 && LocalDensity.current.fontScale <= 1.3f
     val preview: @Composable () -> Unit = {
         SegmentBar(listOf("Colors", "Motion", "Layout", "Home"), tab) { tab = it }
         SettingsReveal(tab != 3) { AppearanceSample(prefs, accent, visible && motion, current, tab == 1) }
     }
-    if (pin) Column(Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) { preview() }
+    if (pin) Column(Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) { Title(page); preview() }
     val scroll = if (page.isEmpty()) menuScroll else key(tab) { rememberScrollState() }
     Column(
         Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll)
             .padding(horizontal = 20.dp, vertical = 8.dp).padding(bottom = LocalDockInset.current + 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (!pin) Title(page.ifEmpty { "Settings" })
         if (page.isEmpty()) {
             val sections = listOf(
-                Triple(Icons.Outlined.Palette, "Appearance", "Glass, motion and layout"),
+                Triple(Icons.Outlined.Palette, "Appearance", "Colors, glass, motion and layout"),
                 Triple(Icons.Outlined.GraphicEq, "Playback", "Equalizer, sleep timer and crossfade"),
                 Triple(Icons.Outlined.LibraryMusic, "Library", "Sorting and listening history"),
                 Triple(Icons.Outlined.Download, "Downloads & imports", "Saved sounds and notifications"),
                 Triple(Icons.Outlined.Storage, "Storage & backup", "Cache, backup and restore"),
-                Triple(Icons.Outlined.Info, "About Sonicove", "1.0.0 · What’s new"),
+                Triple(Icons.Outlined.Info, "About Sonicove", "1.0.1 · What’s new"),
             )
-            val colors = listOf(accent, LocalCompanionColor.current.value, LocalDetailColor.current.value)
-            Column {
-                sections.forEachIndexed { index, (icon, name, detail) ->
-                    if (index == 3 || index == 5) {
-                        HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Color.White.copy(.10f))
+            for (group in listOf(sections.take(3), sections.subList(3, 5), sections.takeLast(1))) {
+                GlassCard(Modifier.fillMaxWidth()) { Column {
+                    group.forEachIndexed { row, (icon, name, detail) ->
+                        if (row > 0) SettingsDivider(56)
+                        val intro = if (firstVisit.value) Modifier.reveal(sections.indexOfFirst { it.second == name }, 7) else Modifier
+                        SettingsAction(icon, name, detail, accent, intro) { tick(); open(name) }
                     }
-                    val tint = androidx.compose.ui.graphics.lerp(accent, colors[index % 3], .50f)
-                    val intro = if (firstVisit.value) Modifier.reveal(index, 7) else Modifier
-                    SettingsAction(icon, name, detail, tint, intro) { tick(); destination = name }
-                }
+                } }
             }
         }
         if (page == "Appearance") {
@@ -179,6 +163,33 @@ internal fun SettingsPage(
                 key(tab) {
                     when (tab) {
                         0 -> {
+                            SettingsGroup {
+                                AppearanceChoices("App colors", ColorSource.entries, prefs.colorSource, { it.label }) { source ->
+                                    scope.launch { app.settings.edit {
+                                        it[dynamicKey] = source == ColorSource.Artwork
+                                        it[customPaletteKey] = source == ColorSource.Own
+                                    } }
+                                }
+                                when (prefs.colorSource) {
+                                    ColorSource.Artwork -> Text("Follows the cover of the current sound.",
+                                        Modifier.padding(bottom = 6.dp), color = Muted, fontSize = 13.sp)
+                                    ColorSource.Single -> ColorSwatches(AccentTheme.entries.map { it.label to it.color },
+                                        prefs.accentTheme.ordinal) { update(accentThemeKey, AccentTheme.entries[it].name) }
+                                    ColorSource.Own -> OwnColors(prefs.ownColors) { update(customColorsKey, writeColors(it)) }
+                                }
+                            }
+                            SettingsGroup {
+                                Text("Background", Modifier.padding(top = 8.dp), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                                ColorSwatches(listOf("Black" to Color.Black) + AppBackground.entries.map { it.name to it.color },
+                                    if (prefs.amoled) 0 else prefs.background.ordinal + 1) { choice ->
+                                    scope.launch { app.settings.edit {
+                                        it[amoledKey] = choice == 0
+                                        if (choice > 0) it[backgroundKey] = AppBackground.entries[choice - 1].name
+                                    } }
+                                }
+                                Text("Black suits OLED screens and turns the glow off.",
+                                    Modifier.padding(bottom = 6.dp), color = Muted, fontSize = 13.sp)
+                            }
                             SettingsSection(Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(vertical = 6.dp)) {
                                     AppearanceChoices("Player glass", GlassStyle.entries, prefs.glassStyle, { it.label }) {
@@ -193,82 +204,6 @@ internal fun SettingsPage(
                                         onValueChangeFinished = { update(transparencyKey, transparency); previewGlass(null) })
                                     AppearanceChoices("Glass intensity", GlassIntensity.entries, prefs.glass, { it.label }) { choice ->
                                         update(glassKey, choice.name)
-                                    }
-                                }
-                            }
-                            SettingsSection(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(vertical = 4.dp)) {
-                                    ToggleRow(
-                                        icon = Icons.Rounded.DarkMode,
-                                        title = "AMOLED black",
-                                        subtitle = "Pure black background for OLED screens",
-                                        checked = prefs.amoled,
-                                        accent = accent,
-                                        onCheckedChange = { update(amoledKey, it) },
-                                    )
-                                    SettingsDivider()
-                                    ToggleRow(
-                                        icon = Icons.Rounded.Palette,
-                                        title = "Artwork colors",
-                                        subtitle = "Adapt accent color to current cover art",
-                                        checked = prefs.dynamic,
-                                        accent = accent,
-                                        onCheckedChange = { update(dynamicKey, it) },
-                                    )
-                                }
-                            }
-                            SettingsSection(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(vertical = 8.dp)) {
-                                    Text(
-                                        "Accent theme",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.padding(bottom = 8.dp),
-                                    )
-                                    FlowRow(
-                                        Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceEvenly,
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        AccentTheme.entries.forEach { theme ->
-                                            val active = prefs.accentTheme == theme
-                                            Column(
-                                                Modifier.widthIn(min = 54.dp)
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .clickable { update(accentThemeKey, theme.name) }
-                                                    .padding(vertical = 4.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                            ) {
-                                                Box(
-                                                    Modifier.size(34.dp)
-                                                        .clip(CircleShape)
-                                                        .background(theme.color)
-                                                        .then(
-                                                            if (active) Modifier.border(2.dp, Color.White, CircleShape)
-                                                            else Modifier
-                                                        ),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    if (active) {
-                                                        Icon(
-                                                            Icons.Rounded.Check,
-                                                            null,
-                                                            tint = theme.onColor,
-                                                            modifier = Modifier.size(18.dp),
-                                                        )
-                                                    }
-                                                }
-                                                Spacer(Modifier.height(4.dp))
-                                                Text(
-                                                    theme.label,
-                                                    modifier = Modifier.padding(horizontal = 4.dp),
-                                                    fontSize = 11.sp,
-                                                    color = if (active) Color.White else Muted,
-                                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                                    maxLines = 1,
-                                                )
-                                            }
-                                        }
                                     }
                                 }
                             }
@@ -289,7 +224,7 @@ internal fun SettingsPage(
                                         icon = Icons.Rounded.Waves,
                                         title = "Animated glow",
                                         subtitle = when {
-                                            prefs.amoled -> "Paused while AMOLED black is on"
+                                            prefs.amoled -> "Paused while the background is Black"
                                             !prefs.ambientGlow -> "Turn on Ambient glow first"
                                             !motion -> "Paused while motion is reduced"
                                             else -> "Moves more slowly when paused"
@@ -344,7 +279,7 @@ internal fun SettingsPage(
                             var name by rememberSaveable { mutableStateOf(prefs.displayName) }
                             GlassField(name, { name = it.take(32) }, "Home display name", trailingIcon = { TextButton(onClick = { update(nameKey, name.trim()) }) { Text("Save") } })
                             SectionLabel("Show on Home")
-                            for (section in listOf("Playlists", "Recently played", "Recently added", "Favourites")) {
+                            SettingsGroup { for (section in listOf("Playlists", "Recently played", "Recently added", "Favourites")) {
                                 val shown = section !in prefs.hidden
                                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
                                     .clip(RoundedCornerShape(14.dp))
@@ -352,10 +287,10 @@ internal fun SettingsPage(
                                         tick()
                                         update(sectionsKey, if (it) prefs.hidden - section else prefs.hidden + section)
                                     }, verticalAlignment = Alignment.CenterVertically) {
-                                    Text(section, Modifier.weight(1f))
+                                    Text(if (section == "Favourites") "Liked Sounds" else section, Modifier.weight(1f))
                                     GlassSwitch(shown, true)
                                 }
-                            }
+                            } }
                         }
                     }
                 }
@@ -370,7 +305,7 @@ internal fun SettingsPage(
                 ToggleRow(
                     icon = Icons.Rounded.FastForward,
                     title = "Skip silence",
-                    subtitle = "Automatically jump over quiet gaps",
+                    subtitle = "Jump over quiet gaps",
                     checked = prefs.skipSilence,
                     accent = accent,
                     onCheckedChange = {
@@ -382,7 +317,7 @@ internal fun SettingsPage(
                 ToggleRow(
                     icon = Icons.Rounded.Restore,
                     title = "Resume last position",
-                    subtitle = "Restore queue timestamp when reopening app",
+                    subtitle = "Continue where you left off when the app reopens",
                     checked = prefs.resumeLastPosition,
                     accent = accent,
                     onCheckedChange = {
@@ -394,7 +329,7 @@ internal fun SettingsPage(
                 ToggleRow(
                     icon = Icons.Rounded.Timer,
                     title = "Show remaining time",
-                    subtitle = "Display countdown instead of total duration",
+                    subtitle = "Count down instead of showing the full length",
                     checked = prefs.showRemainingTime,
                     accent = accent,
                     onCheckedChange = { update(remainingTimeKey, it) },
@@ -454,7 +389,7 @@ internal fun SettingsPage(
                 ToggleRow(
                     icon = Icons.Rounded.Storage,
                     title = "Show file size in rows",
-                    subtitle = "Display track size under artist name",
+                    subtitle = "Show each file’s size under its artist",
                     checked = prefs.showFileSize,
                     accent = accent,
                     onCheckedChange = { update(showFileSizeKey, it) },
@@ -500,16 +435,17 @@ internal fun SettingsPage(
             }
             SectionLabel("Saved sounds by source")
             if (counts.isEmpty()) Text("Import your first sound to see its source here.", color = Muted)
-            counts.forEach { (source, count) ->
+            else SettingsGroup { counts.forEach { (source, count) ->
                 UsageBar(source, count.countLabel("sound"), count.toFloat() / sounds.size)
+            } }
+            GlassCard(Modifier.fillMaxWidth()) {
+                SettingsAction(Icons.Outlined.Download, "Import sounds & view history",
+                    "Add files or check past imports", accent, onClick = openImports)
             }
-            SettingsAction(Icons.Outlined.Download, "Import sounds & view history",
-                "Add files or check past imports", accent, onClick = openImports)
 
         if (android.os.Build.VERSION.SDK_INT >= 33) {
-            SectionLabel("Notifications")
-            SettingsAction(Icons.Outlined.Notifications, "Import notifications",
-                "Manage progress and playback alerts", accent) {
+            GlassCard(Modifier.fillMaxWidth()) { SettingsAction(Icons.Outlined.Notifications, "Notifications",
+                "Import progress and playback alerts", accent) {
                     if (
                         app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
                         android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -522,7 +458,7 @@ internal fun SettingsPage(
                     } else {
                         onRequestNotifications()
                     }
-            }
+            } }
         }
         }
         if (page == "Storage & backup") {
@@ -536,12 +472,12 @@ internal fun SettingsPage(
                 cacheBytes = sizes.third
             }
             SectionLabel("Device storage")
-            UsageBar(if (totalBytes > 0) "${storageSize(freeBytes)} free" else "Checking space…",
+            SettingsGroup { UsageBar(if (totalBytes > 0) "${storageSize(freeBytes)} free" else "Checking space…",
                 if (totalBytes > 0) "${storageSize(totalBytes)} total" else "",
                 if (totalBytes > 0) 1f - freeBytes.toFloat() / totalBytes else 0f)
             Text("${sounds.size.countLabel("sound")} · ${storageSize(remember(sounds) { sounds.sumOf { it.size } })} in your library",
-                color = Muted, fontSize = 14.sp)
-            SettingsAction(Icons.Outlined.CleaningServices, "Clear cache",
+                color = Muted, fontSize = 14.sp) }
+            GlassCard(Modifier.fillMaxWidth()) { SettingsAction(Icons.Outlined.CleaningServices, "Clear cache",
                 "${storageSize(cacheBytes)} of temporary exports and waveforms", accent, enabled = !clearing) {
                 clearing = true
                 scope.launch {
@@ -553,7 +489,7 @@ internal fun SettingsPage(
                         refresh++
                     } finally { clearing = false }
                 }
-            }
+            } }
             Text(cacheMessage.ifEmpty { "Clearing the cache keeps your saved sounds." }, color = Muted, fontSize = 13.sp)
             BackupPanel(app) { player?.clearMediaItems() }
         }
@@ -562,13 +498,12 @@ internal fun SettingsPage(
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 AboutMark(accent, motion, prefs.ambientGlow && !prefs.amoled)
                 Text("Sonicove", fontFamily = TronixHeadlineFont, fontSize = 29.sp, fontWeight = FontWeight.Bold)
-                Text("Version 1.0.0", color = accent, fontSize = 14.sp)
+                Text("Version 1.0.1", color = accent, fontSize = 14.sp)
             }
         SectionLabel("What’s new")
-        for ((version, notes) in listOf(
-            "1.0.0" to "Settings adapts to your artwork. Compare glass finishes, preview the glow and see your equalizer curve. Explore your listening history and manage storage and backups.",
-            "1.0.0 RC2" to "Settings now follows your artwork colors. See your equalizer curve as you adjust it, compare glass finishes and explore your most played sounds.",
-            "1.0.0 RC1" to "A more fluid player, two distinct glass finishes, simpler settings and search that stays where you open it.",
+        SettingsGroup { for ((version, notes) in listOf(
+            "1.0.1" to "Pick your own three colors for the app, or one of eight new backgrounds. Settings now matches the other tabs, equalizer presets can be deleted and the sleep timer shows the length you chose.",
+            "1.0.0" to "Settings adapts to your artwork. Compare glass finishes, preview the glow and see your equalizer curve. Pull up the mini-player to open Now Playing, and search inside Library without losing your place.",
             "0.9.9" to "The navigation bar slides fully off the screen when it hides, without popping. Effects keeps speed, pitch and the sleep timer, while crossfade and the equalizer are in Settings. Pulling up the mini-player follows your finger all the way, and its cover stays put when you swipe between tracks. Now Playing opens more smoothly, and Artwork corners shows a preview and applies to more covers.",
             "0.9.1" to "One glass style across every screen, simpler imports and an editor that matches the player. Fixes deleted sounds coming back and choosing playlist covers. Backups now keep your settings and covers.",
             "0.9.0" to "Refined Liquid and Frosted Glass, smoother navigation, more fluid artwork and player transitions, and better layouts on smaller screens.",
@@ -584,24 +519,22 @@ internal fun SettingsPage(
             "0.6.1" to "Tronix became Sonicove with a new wave and sun icon.",
             "0.6.0" to "Animated ambient glow and more ways to customize Home and playback.",
         )) {
-            var expanded by rememberSaveable(version) { mutableStateOf(version == "1.0.0") }
-            HorizontalDivider(color = Color.White.copy(.09f))
-            SettingsSection(Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(version, Modifier.weight(1f), color = accent, fontWeight = FontWeight.Bold)
-                        val angle = animateFloatAsState(if (expanded) 180f else 0f,
-                            if (motion) tween(200) else snap(), label = "Release notes")
-                        Icon(Icons.Rounded.ExpandMore, null, Modifier.graphicsLayer { rotationZ = angle.value })
-                    }
-                    AnimatedVisibility(expanded,
-                        enter = if (motion) expandVertically(tween(200)) + fadeIn() else EnterTransition.None,
-                        exit = if (motion) shrinkVertically(tween(170)) + fadeOut() else ExitTransition.None) {
-                        Text(notes, Modifier.padding(top = 8.dp), color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
-                    }
+            var expanded by rememberSaveable(version) { mutableStateOf(version == "1.0.1") }
+            if (version != "1.0.1") HorizontalDivider(color = Color.White.copy(.09f))
+            Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(version, Modifier.weight(1f), color = accent, fontWeight = FontWeight.Bold)
+                    val angle = animateFloatAsState(if (expanded) 180f else 0f,
+                        if (motion) tween(200) else snap(), label = "Release notes")
+                    Icon(Icons.Rounded.ExpandMore, null, Modifier.graphicsLayer { rotationZ = angle.value })
+                }
+                AnimatedVisibility(expanded,
+                    enter = if (motion) expandVertically(tween(200)) + fadeIn() else EnterTransition.None,
+                    exit = if (motion) shrinkVertically(tween(170)) + fadeOut() else ExitTransition.None) {
+                    Text(notes, Modifier.padding(top = 8.dp), color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
                 }
             }
-        }
+        } }
         }
         Spacer(Modifier.height(8.dp))
     }
@@ -610,28 +543,18 @@ internal fun SettingsPage(
 }
 
 @Composable
-internal fun SectionLabel(text: String) {
-    Text(text, Modifier.padding(top = 10.dp), fontFamily = TronixHeadlineFont,
+internal fun SectionLabel(text: String, top: androidx.compose.ui.unit.Dp = 10.dp) {
+    Text(text, Modifier.padding(top = top), fontFamily = TronixHeadlineFont,
         fontWeight = FontWeight.SemiBold, fontSize = 19.sp)
 }
 
 @Composable
-private fun SettingsDivider() {
+internal fun SettingsDivider(start: Int = 40) {
     HorizontalDivider(
-        Modifier.padding(start = 40.dp),
+        Modifier.padding(start = start.dp),
         thickness = Dp.Hairline,
         color = Color.White.copy(alpha = .07f),
     )
-}
-
-@Composable
-private fun IconBadge(icon: ImageVector, accent: Color) {
-    Box(
-        Modifier.size(28.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, null, tint = accent, modifier = Modifier.size(21.dp))
-    }
 }
 
 @Composable
@@ -682,7 +605,7 @@ internal fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 private fun SettingsSection(modifier: Modifier, content: @Composable BoxScope.() -> Unit) {
-    Box(modifier, content = content)
+    GlassCard(modifier) { Box(Modifier.padding(horizontal = 16.dp), content = content) }
 }
 
 @Composable
@@ -719,7 +642,7 @@ private fun AppearanceSample(prefs: TronixPrefs, accent: Color, motion: Boolean,
         }
         CompositionLocalProvider(LocalAppearance provides appearance.copy(glassStyle = finish)) {
             GlassSurface(Modifier.fillMaxWidth(), 24.dp, accent,
-                if (prefs.amoled) Color.Black else Obsidian, playerSurface = true, motion = motion) {
+                prefs.ground, playerSurface = true, motion = motion) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     ArtworkImage(LocalArtwork.current?.image, radius.value, Modifier.size(54.dp))
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {

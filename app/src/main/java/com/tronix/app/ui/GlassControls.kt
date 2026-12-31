@@ -20,9 +20,11 @@ import androidx.compose.ui.unit.dp
 // Top-lit glass for surfaces that Android hosts in their own window.
 @Composable
 internal fun panelTint(): Color {
-    val frost = LocalAppearance.current.glassStyle == GlassStyle.Frosted
+    val prefs = LocalAppearance.current
+    val frost = prefs.glassStyle == GlassStyle.Frosted
+    val base = if (prefs.amoled || prefs.background == AppBackground.Obsidian) Panel else lerp(Panel, prefs.ground, .6f)
     val hue = if (frost) LocalCompanionColor.current.value else MaterialTheme.colorScheme.primary
-    return lerp(Panel, hue, if (frost) .105f else .055f)
+    return lerp(base, hue, if (frost) .105f else .055f)
 }
 
 @Composable
@@ -35,7 +37,7 @@ internal fun Modifier.panelGlass(sheet: Boolean = false, radius: androidx.compos
     val top = lerp(base, accent, if (frost) .10f else .14f)
     val opacity = 1f - prefs.transparency * if (frost) .025f else .05f
     return clip(shape)
-        .background(Brush.verticalGradient(listOf(top.copy(opacity), base.copy(opacity), Panel)))
+        .background(Brush.verticalGradient(listOf(top.copy(opacity), base.copy(opacity), if (prefs.background == AppBackground.Obsidian) Panel else base)))
         .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(if (frost) .16f else .29f),
             accent.copy(.08f), Color.White.copy(.11f))), shape)
 }

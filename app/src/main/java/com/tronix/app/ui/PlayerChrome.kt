@@ -144,8 +144,7 @@ internal fun PlayerChrome(
     val glass = prefs.glass
     val expanded = page == "Player"
     val illumination by animateFloatAsState(when (basePage) {
-        "Settings", "Import", "Editor" -> .29f
-        "Library", "Playlists" -> .56f
+        "Editor" -> .29f
         else -> .78f
     }, if (motion) tween(360) else snap(), label = "Page illumination")
     val glowStrength = prefs.glowLevel * glass.tint * illumination
@@ -163,8 +162,9 @@ internal fun PlayerChrome(
     val target = if (expanded) 1f else 0f
     val expansion = remember { Animatable(target) }
     val scroll = rememberScrollState()
-    val nav = hasFloatingNavigation(basePage) && !inlineSearch
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    // Settings fields need the room between the keyboard and the header.
+    val nav = hasFloatingNavigation(basePage) && !inlineSearch && !(typing && basePage == "Settings")
     val miniRequested = sound != null && basePage != "Editor" && basePage != "Queue" && !typing && !searching
     val miniAppear by animateFloatAsState(
         targetValue = if (miniRequested || expanded) 1f else 0f,
@@ -354,7 +354,7 @@ internal fun PlayerChrome(
             if (overlay) Box(Modifier.align(Alignment.BottomCenter).offset(y = gestureArea)
                 .fillMaxWidth().height(gestureArea)
                 .graphicsLayer { alpha = pageAlpha }
-                .background((if (prefs.amoled) Color.Black else Obsidian).copy(.97f)))
+                .background(prefs.ground.copy(.97f)))
             Column(
                 Modifier.fillMaxSize().graphicsLayer { alpha = pageAlpha }
                     .then(if (canHide) Modifier.nestedScroll(scrollBars) else Modifier)

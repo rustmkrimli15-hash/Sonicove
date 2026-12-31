@@ -1,5 +1,15 @@
 # Changes
 
+## Sonicove 1.0.1
+
+- Choose where the app's colors come from in Settings > Appearance. Artwork follows the cover, One color uses a single accent, and My colors lets you mix three of your own.
+- Pick a background: Black, Obsidian or one of eight new colors. It applies to every page, the menus and the glass.
+- Settings now looks like the other tabs, with the same header, title, background brightness and glass cards. Tapping the Settings tab again returns to the main list.
+- Picking an accent now works straight away. Before, nothing changed while Artwork colors was on.
+- Saved equalizer presets can be deleted, and a preset can no longer be called Flat, Bass or Voice. The name field and Save stay above the keyboard.
+- A running sleep timer shows the length you chose.
+- Home, Import, Library and Playlists share the same background brightness and section titles. My Favourites on Home is now called Liked Sounds, as everywhere else.
+
 ## Sonicove 1.0.0
 
 - Settings follows your artwork palette. Swipe back on supported Android devices, preview glow motion and hold the player sample to compare glass finishes.

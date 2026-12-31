@@ -102,7 +102,7 @@ internal fun ListeningSummary(sounds: List<Sound>, accent: Color) {
     val heard = remember(sounds) { sounds.count { it.plays > 0 } }
     val top = remember(sounds) { sounds.filter { it.plays > 0 }.sortedByDescending { it.plays }.take(5) }
     SectionLabel("Your library")
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    SettingsGroup { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("Sounds" to sounds.size.toString(), "Liked" to liked.toString(), "Duration" to length)
             .forEachIndexed { index, (label, value) ->
                 Column(Modifier.weight(if (index == 2) 1.35f else 1f)) {
@@ -111,9 +111,9 @@ internal fun ListeningSummary(sounds: List<Sound>, accent: Color) {
                     Text(label, fontSize = 14.sp, color = Muted)
                 }
             }
-    }
+    } }
+    SectionLabel("Listening statistics")
     SettingsGroup {
-        SectionLabel("Listening statistics")
         if (top.isEmpty()) {
             Text("Your most played sounds will appear here.", color = Muted)
         } else {
@@ -156,20 +156,17 @@ internal fun SettingsAction(
     val pressed by touch.collectIsPressedAsState()
     val amount = animateFloatAsState(if (pressed) 1f else 0f,
         if (LocalMotion.current) spring(.77f, 740f) else snap(), label = "Settings press")
-    Row(modifier.fillMaxWidth().heightIn(min = 78.dp)
+    Row(modifier.fillMaxWidth().heightIn(min = 72.dp)
         .graphicsLayer { alpha = if (enabled) 1f else .48f; scaleX = 1f - amount.value * .022f; scaleY = scaleX }
-        .clip(RoundedCornerShape(18.dp))
         .clickable(touch, androidx.compose.foundation.LocalIndication.current, enabled = enabled, onClick = onClick)
-        .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp).background(tint.copy(.105f), CircleShape), contentAlignment = Alignment.Center) {
-            Icon(icon, null, Modifier.size(26.dp), tint = lerp(tint, Color.White, .19f))
-        }
-        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-            Text(title, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
+        .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(24.dp), tint = tint)
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+            Text(title, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(3.dp))
             Text(detail, color = Color.White.copy(.68f), fontSize = 14.sp, lineHeight = 18.sp)
         }
-        Icon(Icons.Rounded.ChevronRight, null, Modifier.padding(end = 5.dp).size(19.dp).graphicsLayer {
+        Icon(Icons.Rounded.ChevronRight, null, Modifier.size(19.dp).graphicsLayer {
             translationX = amount.value * 5.dp.toPx()
         }, tint = Muted)
     }
