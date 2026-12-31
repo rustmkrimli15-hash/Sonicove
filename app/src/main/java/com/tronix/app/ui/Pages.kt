@@ -195,18 +195,13 @@ private fun GradientPlaylistCard(
         label = "Playlist card press",
     )
     Box(
-        modifier.width(if (short) 158.dp else 154.dp).height(if (short) 82.dp else 118.dp)
+        modifier.width(if (short) 160.dp else 176.dp).height(if (short) 92.dp else 134.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(Brush.linearGradient(colors))
-            .border(
-                Dp.Hairline,
-                Color.White.copy(alpha = .28f),
-                RoundedCornerShape(24.dp),
-            )
             .clickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onClick),
     ) {
         if (art.isEmpty()) {
@@ -234,7 +229,7 @@ private fun GradientPlaylistCard(
                 title,
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
-                fontSize = if (short) 14.sp else 15.sp, lineHeight = 17.sp,
+                fontFamily = TronixHeadlineFont, fontSize = if (short) 15.sp else 17.sp, lineHeight = 20.sp,
                 maxLines = if (short) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -292,7 +287,7 @@ internal fun Home(
                     Text(greeting(hour), color = Color.White.copy(.76f), fontSize = 16.sp, fontFamily = TronixHeadlineFont)
                 }
                 Text(prefs.displayName.ifBlank { "Home" }, fontFamily = TronixHeadlineFont,
-                    fontSize = if (prefs.displayName.length > 18) 32.sp else 38.sp, lineHeight = 42.sp,
+                    fontSize = if (prefs.displayName.length > 18) 32.sp else 41.sp, lineHeight = 46.sp,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, letterSpacing = (-1).sp,
                     fontWeight = FontWeight.Bold, modifier = Modifier.reveal(1, lift = 13).padding(top = if (short) 0.dp else 6.dp))
             }
@@ -344,7 +339,7 @@ internal fun Home(
                     )
                 }
                 item {
-                    Column((if (playlists.isEmpty()) Modifier.fillParentMaxWidth(.39f) else Modifier.width(96.dp)).height(if (short) 82.dp else 118.dp).clip(RoundedCornerShape(24.dp))
+                    Column((if (playlists.isEmpty()) Modifier.fillParentMaxWidth(.39f) else Modifier.width(96.dp)).height(if (short) 92.dp else 134.dp).clip(RoundedCornerShape(18.dp))
                         .background(Color.White.copy(.055f)).clickable(onClick = add),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         Icon(Icons.Rounded.Add, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
@@ -358,10 +353,9 @@ internal fun Home(
         if (added.isNotEmpty()) item {
             Row(Modifier.fillMaxWidth().reveal(3).padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("Recently added", Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.Bold,
+                Text("Recently added", Modifier.weight(1f).clickable(onClickLabel = "View all", onClick = library), fontSize = 19.sp, fontWeight = FontWeight.Bold,
                     fontFamily = TronixHeadlineFont)
-                if (added.isNotEmpty()) Action(Icons.Rounded.PlayCircle, "Play all") { playAll(added) }
-                Action(Icons.Rounded.ChevronRight, "View all", click = library)
+                TextButton(onClick = { playAll(added) }) { Text("Play all") }
             }
         }
         if (sounds.isNotEmpty() && added.isEmpty() && played.isEmpty() &&
@@ -507,6 +501,9 @@ internal fun LibraryPage(
     searching: Boolean,
     query: String,
     startSearch: () -> Unit,
+    inlineSearch: Boolean,
+    changeQuery: (String) -> Unit,
+    closeSearch: () -> Unit,
     more: (Sound) -> Unit,
 ) {
     val density = prefs.density
@@ -560,6 +557,18 @@ internal fun LibraryPage(
         scaleY = scaleX
         translationY = (1f - t) * 12.dp.toPx()
     } else Modifier
+    Column(Modifier.fillMaxSize()) {
+        if (inlineSearch) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
+                Title("Library")
+                Box(Modifier.fillMaxWidth().height(52.dp).background(Color.White.copy(.075f), RoundedCornerShape(16.dp))) {
+                    SearchEntry(query, changeQuery, closeSearch, MaterialTheme.colorScheme.primary, 52.dp)
+                }
+            }
+        }
+    // The browsing list owns its scroll state and placement animations. A search
+    // starts a separate list so outgoing items never paint over an empty result.
+    key(searching) {
     LazyColumn(state = listState,
         modifier = Modifier.fillMaxSize().floatingEdge().drawWithCache {
             val fade = Brush.verticalGradient(listOf(Color.Black.copy(.40f), Color.Transparent),
@@ -583,9 +592,8 @@ internal fun LibraryPage(
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(18.dp))
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp))
                 .background(Color.White.copy(.055f))
-                .border(Dp.Hairline, Color.White.copy(.12f), RoundedCornerShape(18.dp))
                 .clickable(onClick = startSearch).padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Search, null, tint = Muted)
@@ -676,7 +684,7 @@ internal fun LibraryPage(
             }
         } else if (!grid || searching)
             items(list, key = { it.id }) { s ->
-                Box(if (motion) Modifier.animateItem(fadeInSpec = androidx.compose.animation.core.tween(220), fadeOutSpec = androidx.compose.animation.core.tween(105)).then(rowMotion) else Modifier) {
+                Box(if (motion && !searching) Modifier.animateItem(fadeInSpec = androidx.compose.animation.core.tween(220), fadeOutSpec = androidx.compose.animation.core.tween(105)).then(rowMotion) else Modifier) {
                     SoundRow(
                         s, { play(s, list) }, { more(s) }, density,
                         current = s.id == currentId,
@@ -720,6 +728,8 @@ internal fun LibraryPage(
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
+    }
+    }
     }
 }
 
@@ -976,7 +986,7 @@ internal fun PlayerPage(
             player.repeatMode == Player.REPEAT_MODE_ALL -> "Loop · All"
             else -> "Loop"
         }
-        GlassSurface(Modifier.fillMaxWidth().padding(horizontal = if (compact) 0.dp else 4.dp), 29.dp, accent, Obsidian, searchSurface = true) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = if (compact) 0.dp else 4.dp)) {
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 5.dp, horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1075,7 +1085,7 @@ internal fun PlayerPage(
                 }.clickable(enabled = active, onClickLabel = "Track details") { details = true },
                 motion, showSource = true) { (title, artist) ->
                 val heading = MaterialTheme.typography.headlineSmall.copy(fontFamily = TronixHeadlineFont,
-                    fontSize = if (compact) 20.sp else 24.sp, lineHeight = if (compact) 24.sp else 28.sp,
+                    fontSize = if (compact) 20.sp else 23.sp, lineHeight = if (compact) 24.sp else 28.sp,
                     fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 val byline = LocalTextStyle.current.copy(fontSize = 14.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -1090,7 +1100,7 @@ internal fun PlayerPage(
                         Spacer(Modifier.height(4.dp))
                         Text(artist, modifier = if (motion && visible) Modifier.basicMarquee(
                             initialDelayMillis = 2600, repeatDelayMillis = 2900, velocity = 29.dp) else Modifier,
-                            style = byline, color = Color.White.copy(.79f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            style = byline, color = Color.White.copy(.72f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

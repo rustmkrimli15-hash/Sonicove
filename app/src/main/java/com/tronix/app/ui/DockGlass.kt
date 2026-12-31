@@ -42,7 +42,7 @@ internal val SearchGap = 8.dp
 // once, reuse its display list and keep the controls themselves out of the blur.
 @Composable
 internal fun Modifier.dockBackdrop(
-    enabled: Boolean, miniTop: Dp, miniHeight: Dp, navTop: Dp, navHeight: Dp, hide: Float,
+    enabled: Boolean, miniTop: Dp, miniHeight: Dp, navTop: Dp, navHeight: Dp, hide: Float, lift: Float,
 ): Modifier {
     if (!enabled || android.os.Build.VERSION.SDK_INT < 31) return this
     val page = rememberGraphicsLayer()
@@ -50,13 +50,13 @@ internal fun Modifier.dockBackdrop(
     val ground = if (LocalAppearance.current.amoled) Color.Black else Obsidian
     val frosted = LocalAppearance.current.glassStyle == GlassStyle.Frosted
     val blur by androidx.compose.animation.core.animateFloatAsState(
-        if (frosted) 14f else 6.5f,
+        if (frosted) 22f else 6.5f,
         if (LocalMotion.current) androidx.compose.animation.core.tween(320) else androidx.compose.animation.core.snap(),
         label = "Dock diffusion")
     val sigma = with(LocalDensity.current) { blur.dp.toPx() }
     // Only soften the backdrop at reduced resolution. Keep the masks and controls pixel sharp.
     // Frost diffuses a wider area, so a smaller texture preserves its soft edges.
-    val sample = if (frosted) .20f else .32f
+    val sample = .28f
     val effect = remember(sigma) { BlurEffect(sigma * sample, sigma * sample, TileMode.Clamp) }
     // The page and blur share the safe viewport. A sliding capsule must never
     // sample outside it, especially under the Android gesture indicator.
@@ -64,13 +64,13 @@ internal fun Modifier.dockBackdrop(
         val masks = Path()
         val interiors = Path()
         val leaving = Path()
-        val lens = !frosted && sigma > 0f
+        val lens = blur < 22f
         fun capsule(left: Dp, top: Dp, width: Dp, height: Dp) {
             if (height <= 0.dp || width <= 0.dp || top.toPx() >= size.height) return
             masks.addRoundRect(RoundRect(left.toPx(), top.toPx(), (left + width).toPx(),
                 (top + height).toPx(), CornerRadius(height.toPx() / 2)))
             if (lens) {
-                val lip = 3.dp.toPx()
+                val lip = 5.dp.toPx()
                 interiors.addRoundRect(RoundRect(left.toPx() + lip, top.toPx() + lip,
                     (left + width).toPx() - lip, (top + height).toPx() - lip,
                     CornerRadius(height.toPx() / 2 - lip)))
@@ -93,8 +93,8 @@ internal fun Modifier.dockBackdrop(
         // Dim the gaps between the floating controls without darkening the blurred image.
         val edge = (if (miniHeight > 0.dp) miniTop else navTop).toPx()
         val fade = Brush.verticalGradient(
-            listOf(ground.copy(0f), ground.copy(.42f), ground.copy(.97f)),
-            startY = edge - 38.dp.toPx(), endY = edge + 24.dp.toPx())
+            0f to ground.copy(0f), .32f to ground.copy(.18f), .77f to ground.copy(.93f), 1f to ground.copy(.98f),
+            startY = edge - 62.dp.toPx(), endY = edge + 2.dp.toPx())
         val top = (edge - sigma * 3)
             .roundToInt().coerceAtLeast(0)
         val strip = IntSize(kotlin.math.ceil(size.width * sample).toInt().coerceAtLeast(1),
@@ -125,8 +125,11 @@ internal fun Modifier.dockBackdrop(
                 // Reuse the same filtered texture. Only the narrow glass lip
                 // magnifies the backdrop, without a second capture or blur.
                 if (lens) clipPath(interiors, ClipOp.Difference) {
-                    scale(1.045f, pivot = Offset(center.x, (edge + size.height) / 2)) { backdrop() }
+                    val refraction = ((22f - blur) / 15.5f).coerceIn(0f, 1f)
+                    scale(1f + .073f * refraction, pivot = Offset(center.x, (edge + size.height) / 2)) { backdrop() }
                 }
+                // Dissolve the mask as its floating surface lifts out of the dock.
+                if (lift > 0f) drawRect(ground, alpha = lift * .97f)
                 if (!leaving.isEmpty) clipPath(leaving) { drawRect(dissolve, alpha = melt) }
             }
         }

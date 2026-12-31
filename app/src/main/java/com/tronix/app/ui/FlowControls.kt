@@ -43,20 +43,18 @@ internal fun AudioOptions(app: Tronix, prefs: TronixPrefs) {
         AppearanceChoices("Crossfade · ordered playback", listOf(0,2,4,6), prefs.fade,
             { if (it == 0) "Off" else "$it s" }) { save(fadeKey, it) }
     }
-    Spacer(Modifier.height(12.dp))
     SettingsGroup {
-        Label("Equalizer")
+        SectionLabel("Equalizer")
         var levels by remember(prefs.eq) {
             mutableStateOf(prefs.eq.split(",").mapNotNull { it.toIntOrNull() }.takeIf { it.size == 5 } ?: List(5) { 0 })
         }
-        val presets = listOf("Flat:0,0,0,0,0","Bass:5,3,0,0,0","Voice:-2,0,3,2,0") + prefs.presets.sorted()
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            presets.forEach { preset ->
-                val value = preset.substringAfter(':')
-                GlassChip(preset.substringBefore(':'), value == levels.joinToString(",")) { save(eqKey, value) }
-            }
-        }
+        val presets = listOf("Flat:0,0,0,0,0", "Bass:5,3,0,0,0", "Voice:-2,0,3,2,0") + prefs.presets.sorted()
         val accent = MaterialTheme.colorScheme.primary
+        val selected = presets.firstOrNull { it.substringAfter(':') == levels.joinToString(",") }
+        AppearanceChoices("", presets, selected, { it.orEmpty().substringBefore(':') }) {
+            if (it != null) save(eqKey, it.substringAfter(':'))
+        }
+        BandCurve(levels, accent)
         listOf("60 Hz","230 Hz","910 Hz","3.6 kHz","14 kHz").forEachIndexed { i, hz ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(hz, Modifier.widthIn(min = 58.dp), fontSize = 13.sp)

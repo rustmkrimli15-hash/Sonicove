@@ -153,14 +153,14 @@ internal fun PlaybackWave(
     LaunchedEffect(samples, motion) { if (motion) entrance.animateTo(1f, tween(330)) }
     // Bin samples once per width or track, not once per display frame.
     Box(Modifier.fillMaxWidth().height(42.dp).graphicsLayer().drawWithCache {
-        val halo = Brush.radialGradient(listOf(accent.copy(.48f), accent.copy(0f)), Offset.Zero, 23.dp.toPx())
+        val halo = Brush.radialGradient(listOf(accent.copy(.32f), accent.copy(0f)), Offset.Zero, 23.dp.toPx())
         val count = (size.width / 4.dp.toPx()).toInt().coerceAtLeast(1)
         val heights = FloatArray(count) { i ->
             val from = i * samples.size / count
             val end = ((i + 1) * samples.size / count).coerceAtLeast(from + 1)
             var peak = 0f
             for (j in from until end) peak = max(peak, samples[j])
-            if (samples.size <= 1) 2.dp.toPx() else size.height * .47f * sqrt(peak.coerceIn(.032f, 1f))
+            if (samples.size <= 1) 2.dp.toPx() else size.height * .39f * sqrt(peak.coerceIn(.032f, 1f))
         }
         val played = Array(count) { lerp(companion, accent, it.toFloat() / count) }
         onDrawBehind {
@@ -174,11 +174,11 @@ internal fun PlaybackWave(
                 val h = base + (heights[i] * (.82f + .23f * proximity) - base) * entrance.value
                 val tint = if (x <= head) played[i] else Color.White.copy(.40f)
                 drawLine(lerp(tint, Color.White, proximity * .45f),
-                    Offset(x, center.y - h), Offset(x, center.y + h), 2.45.dp.toPx(), StrokeCap.Round)
+                    Offset(x, center.y - h), Offset(x, center.y + h), 1.9.dp.toPx(), StrokeCap.Round)
             }
             drawLine(Color.White, Offset(head, 2.dp.toPx()), Offset(head, size.height - 2.dp.toPx()),
-                3.dp.toPx(), StrokeCap.Round)
-            drawCircle(Color.White, 2.6.dp.toPx(), Offset(head, center.y))
+                2.dp.toPx(), StrokeCap.Round)
+            drawCircle(Color.White, 2.dp.toPx(), Offset(head, center.y))
             if (scrubbing) {
                 drawCircle(accent.copy(.26f), 12.dp.toPx(), Offset(head, center.y))
                 drawCircle(Color.White, 6.dp.toPx(), Offset(head, center.y))

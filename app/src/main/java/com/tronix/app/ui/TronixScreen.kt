@@ -134,6 +134,7 @@ fun TronixScreen(
             window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
+    var inlineSearch by rememberSaveable { mutableStateOf(false) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var batchIds by remember { mutableStateOf(emptyList<String>()) }
@@ -221,7 +222,8 @@ fun TronixScreen(
         backCallback.isEnabled = destination != "Home"
     }
     fun openPlayer() = show("Player")
-    fun beginSearch() {
+    fun beginSearch(inline: Boolean) {
+        inlineSearch = inline
         searchOrigin = routes.last()
         searching = true
         show("Library")
@@ -443,10 +445,11 @@ fun TronixScreen(
                     if (hasFloatingNavigation(destination)) collection = ""
                 },
                 searching = searching,
+                inlineSearch = searching && inlineSearch,
                 query = query,
                 onQuery = { query = it },
                 exitSearch = ::closeSearch,
-                search = ::beginSearch,
+                search = { beginSearch(false) },
                 toggle = ::toggle,
                 like = { current?.let { scope.launch { dao.like(it.id) } } },
                 edit = {
@@ -473,7 +476,7 @@ fun TronixScreen(
                 },
             ) {
                 val playlistDetail = basePage == "Playlists" && collection.isNotEmpty()
-                if (!searching) Row(
+                if (basePage != "Settings" && (!searching || inlineSearch)) Row(
                     Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -483,7 +486,7 @@ fun TronixScreen(
                         Action(Icons.AutoMirrored.Rounded.ArrowBack, "Back") { back() }
                     if (basePage == "Home") {
                         Image(androidx.compose.ui.res.painterResource(com.tronix.app.R.drawable.tronix_icon),
-                            null, Modifier.size(30.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(9.dp)))
+                            null, Modifier.size(24.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(9.dp)))
                         Spacer(Modifier.width(8.dp))
                     }
                     Label("SONICOVE")
@@ -527,14 +530,14 @@ fun TronixScreen(
                             val tabs = from >= 0 && to >= 0
                             val direction = if (if (tabs) to > from else to < 0) 1 else -1
                             val fromPlayer = targetState.startsWith("Editor:") || targetState == "Queue"
-                            val gap = if (fromPlayer) 0 else 24
+                            val gap = if (fromPlayer) 0 else 90
                             // The player is gone at once, so start partly visible to avoid a blank screen.
-                            (fadeIn(tween(204, delayMillis = gap), if (fromPlayer) .6f else 0f) +
+                            (fadeIn(tween(175, delayMillis = gap), if (fromPlayer) .6f else 0f) +
                                 androidx.compose.animation.slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) {
-                                    direction * it / if (tabs) 10 else 6
+                                    direction * it / if (tabs) 16 else 8
                                 }).togetherWith(if (fromPlayer) ExitTransition.None else
-                                fadeOut(tween(174, easing = FastOutSlowInEasing)) +
-                                    androidx.compose.animation.slideOutHorizontally(tween(198)) { -direction * it / 16 })
+                                fadeOut(tween(90, easing = FastOutSlowInEasing)) +
+                                    androidx.compose.animation.slideOutHorizontally(tween(112)) { -direction * it / 28 })
                         } else {
                             EnterTransition.None togetherWith ExitTransition.None
                         }
@@ -714,6 +717,14 @@ fun TronixScreen(
                             }
                         "Settings" ->
                             SettingsPage(
+                                actions = {
+                                    if (!notificationsGranted && android.os.Build.VERSION.SDK_INT >= 33) {
+                                        Action(Icons.Rounded.NotificationsNone, "Enable notifications") {
+                                            notificationPrompt.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                    }
+                                    Action(Icons.Rounded.AddCircleOutline, "Import sounds") { show("Import") }
+                                },
                                 previewGlass = { glassPreview = it },
                                 app = app,
                                 prefs = prefs,
@@ -873,7 +884,7 @@ fun TronixScreen(
                                 { s, l -> play(s, l) },
                                 { batch -> player?.addMediaItems(batch.map { it.item(app) }) },
                                 { batchIds = it; selection = null; dialog = "Add to playlist" },
-                                searching, query, ::beginSearch,
+                                searching, query, { beginSearch(true) }, searching && inlineSearch, { query = it }, ::closeSearch,
                                 {
                                     selection = it
                                     dialog = "Actions"

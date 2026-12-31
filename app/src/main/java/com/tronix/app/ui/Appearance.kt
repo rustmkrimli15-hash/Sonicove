@@ -6,6 +6,13 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.background
@@ -17,6 +24,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -170,19 +179,64 @@ internal fun <T> AppearanceChoices(
     onSelect: (T) -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    Column(Modifier.padding(vertical = 6.dp)) {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(bottom = 4.dp),
-        )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            choices.forEach { choice ->
-                GlassChip(label(choice), choice == selected) { onSelect(choice) }
+    val motion = LocalMotion.current
+    val tick = rememberTick()
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        if (title.isNotEmpty()) Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(bottom = 8.dp))
+        BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+            val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+            val textWidth = (choices.maxOfOrNull { label(it).length } ?: 1) * 7.35f * scale
+            val capacity = (maxWidth.value / (textWidth + 14f)).toInt().coerceAtLeast(1)
+            val columns = when {
+                choices.size <= capacity && choices.size <= 4 -> choices.size
+                choices.size == 6 && capacity >= 3 -> 3
+                capacity >= 2 -> 2
+                else -> 1
+            }.coerceAtLeast(1)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                choices.chunked(columns).forEach { row ->
+                    val index = row.indexOf(selected)
+                    // A departing highlight fades where it was, even when the next choice is on another row.
+                    val position = remember(row.size) { Animatable(index.coerceAtLeast(0).toFloat()) }
+                    LaunchedEffect(index, motion, position) {
+                        if (index >= 0) {
+                            if (motion && position.value != index.toFloat()) position.animateTo(index.toFloat(), spring(.87f, 540f))
+                            else position.snapTo(index.toFloat())
+                        }
+                    }
+                    val opacity = animateFloatAsState(if (index >= 0) 1f else 0f,
+                        if (motion) tween(140) else snap(), label = "Choice visibility")
+                    Row(Modifier.fillMaxWidth().background(Color.White.copy(.055f), RoundedCornerShape(17.dp))
+                        .padding(3.dp).drawBehind {
+                            val width = size.width / row.size
+                            val slot = if (layoutDirection == LayoutDirection.Rtl) row.lastIndex - position.value else position.value
+                            if (opacity.value == 0f) return@drawBehind
+                            val origin = Offset(width * slot, 0f)
+                            val bounds = Size(width, size.height)
+                            val radius = CornerRadius(14.dp.toPx())
+                            drawRoundRect(Brush.verticalGradient(listOf(accent.copy(.28f), accent.copy(.13f))),
+                                origin, bounds, radius, alpha = opacity.value)
+                            drawRoundRect(accent.copy(.23f * opacity.value), origin, bounds, radius,
+                                style = Stroke(1.dp.toPx()))
+                        }) {
+                        row.forEach { choice ->
+                            val active = choice == selected
+                            val ink by androidx.compose.animation.animateColorAsState(if (active) accent else Color.White.copy(.74f),
+                                if (motion) tween(150) else snap(), label = "Choice label")
+                            Box(Modifier.weight(1f).heightIn(min = 42.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .selectable(active, role = Role.RadioButton) { if (!active) tick(); onSelect(choice) }
+                                .padding(horizontal = 3.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center) {
+                                Text(label(choice), color = ink,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 14.sp, lineHeight = 18.sp,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -195,17 +249,18 @@ internal fun SegmentBar(labels: List<String>, selected: Int, enabled: Boolean = 
     val position = animateFloatAsState(selected.toFloat(),
         if (LocalMotion.current) spring(dampingRatio = .83f, stiffness = 510f) else snap(),
         label = "Selection")
-    BoxWithConstraints(Modifier.fillMaxWidth().background(Color.White.copy(.055f), RoundedCornerShape(20.dp))
-        .padding(3.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
         val segment = maxWidth / labels.size
         val textScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
         val compact = segment.value < 58f * textScale
-        Box(Modifier.offset { IntOffset((position.value * segment.toPx()).toInt(), 0) }
-            .width(segment).height(44.dp).background(accent.copy(.22f), RoundedCornerShape(17.dp)))
+        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(1.dp).background(Color.White.copy(.09f)))
+        Box(Modifier.align(Alignment.BottomStart)
+            .offset { IntOffset((position.value * segment.toPx()).toInt(), 0) }
+            .width(segment).height(2.dp).background(accent, RoundedCornerShape(2.dp)))
         Row(Modifier.selectableGroup()) {
             labels.forEachIndexed { index, label ->
                 val active = selected == index
-                Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(17.dp))
+                Box(Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(8.dp))
                     .selectable(active, enabled = enabled, role = Role.Tab) { if (!active) tick(); select(index) },
                     contentAlignment = Alignment.Center) {
                     Text(label, color = if (!enabled) Muted else if (active) accent else Color.White.copy(.75f),

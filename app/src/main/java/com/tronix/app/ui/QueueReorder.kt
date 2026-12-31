@@ -1,6 +1,9 @@
 package com.tronix.app.ui
 
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.verticalDrag
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -79,29 +82,32 @@ internal fun ReorderableQueue(
         itemsIndexed(order, key = { _, original -> keys[original] }) { _, i ->
             val dragging = lifted == i
             val grip = Modifier.pointerInput(queue, i) {
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        val item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == keys[i] }
-                        if (item != null) {
-                            center = item.offset + item.size / 2f
-                            lifted = i
-                            tick()
+                // A dedicated grip owns the drag from touch-down. Waiting for
+                // the list's scroll threshold used to lose part of a one-row move.
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == keys[i] }
+                        ?: return@awaitEachGesture
+                    down.consume()
+                    center = item.offset + item.size / 2f
+                    var destination = i
+                    try {
+                        val released = verticalDrag(down.id) { change ->
+                            val dy = change.positionChange().y
+                            change.consume()
+                            if (lifted < 0) {
+                                lifted = i
+                                tick()
+                            }
+                            center = (center + dy).coerceIn(0f, state.layoutInfo.viewportEndOffset.toFloat())
+                            updateTarget()
                         }
-                    },
-                    onDragCancel = {
-                        order.sort()
-                        lifted = -1
-                    },
-                    onDragEnd = {
-                        val to = order.indexOf(i)
+                        if (released && lifted == i) destination = order.indexOf(i)
+                    } finally {
                         lifted = -1
                         order.sort()
-                        if (to >= 0 && to != i) move(i, to)
-                    },
-                ) { change, dy ->
-                    change.consume()
-                    center = (center + dy).coerceIn(0f, state.layoutInfo.viewportEndOffset.toFloat())
-                    updateTarget()
+                    }
+                    if (destination >= 0 && destination != i) move(i, destination)
                 }
             }
             val elevation = animateFloatAsState(if (dragging && motion) 1f else 0f,

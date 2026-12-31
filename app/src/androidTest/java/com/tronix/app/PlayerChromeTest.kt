@@ -193,6 +193,8 @@ class PlayerChromeTest {
             node("Preview selection")
             setText("Start", "00:00.500")
             setText("End", "00:01.900")
+            // Wait for both edits to reach the preview before starting the loop.
+            node("00:00.500 → 00:01.900")
             clickAction("Loop A–B")
             await("loop preview running") {
                 onMain {
@@ -508,12 +510,27 @@ class PlayerChromeTest {
                 bounds(sounds.first().title) != null && bounds(sounds.last().title) == null
             }
             saveScreenshot("search")
-            tap(node("Close search"))
+            // The keyboard can still be repositioning the dock after typing.
+            clickAction("Close search")
             node("Quick search")
             node(sounds.last().title)
             node("Recently added")
             clickTab("Library")
             await("Home closed") { bounds("Recently added") == null }
+            // The field in Library keeps its position. Only Quick search opens at the bottom.
+            val field = node("Search sounds")
+            tap(field)
+            node("Close search")
+            setText("Search sounds", "$prefix Missing")
+            node("No matching sounds")
+            assertTrue("The search stays in the Library header",
+                kotlin.math.abs(field.centerY() - node("Close search").centerY()) < 32 * density)
+            assertNull(bounds(sounds.first().title))
+            saveScreenshot("inline-empty")
+            setText("Search sounds", "$prefix North")
+            node(sounds.first().title)
+            saveScreenshot("inline-result")
+            clickAction("Close search")
             clickAction("Select sounds")
             node("Finish selecting")
             clickAction(sounds.first().title)
@@ -738,6 +755,8 @@ class PlayerChromeTest {
             SystemClock.sleep(350)
             saveScreenshot("queue")
             assertNull("No duplicate mini-player", bounds("Open Now Playing"))
+            // Do not drag from cached bounds recorded while the queue was sliding in.
+            if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
             val handle = node("Reorder Library row 9")
             val target = node("Reorder Library row 8")
             drag(handle, target.exactCenterY() - handle.exactCenterY())
@@ -905,10 +924,14 @@ class PlayerChromeTest {
             clickAction("Open Now Playing")
             node("Shuffle")
             SystemClock.sleep(1200)
+            // Read the settled positions on both tracks, not the first frame
+            // in which the expanding player's accessibility nodes appeared.
+            if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
             val before = node("Shuffle").top
             onMain { player.seekToNextMediaItem() }
             node(long.title)
             SystemClock.sleep(1200)
+            if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
             assertEquals("Controls keep their place", before.toFloat(), node("Shuffle").top.toFloat(), density * 1.5f)
         } finally {
             onMain { player.clearMediaItems(); player.release(); activity.finish() }
@@ -963,6 +986,7 @@ class PlayerChromeTest {
                 SystemClock.sleep(16)
                 pointer(MotionEvent.ACTION_MOVE, bar.exactCenterX(),
                     bar.exactCenterY() + (end - bar.exactCenterY()) * step / 20, down)
+                if (step == 7) saveScreenshot("partial-pull")
             }
             SystemClock.sleep(600)
             val pulled = cover()
@@ -1054,7 +1078,7 @@ class PlayerChromeTest {
             SystemClock.sleep(600)
             saveScreenshot("effects-trimmed")
             assertNull("Crossfade lives in Settings", bounds("Crossfade · ordered playback"))
-            assertNull("The equalizer lives in Settings", bounds("EQUALIZER"))
+            assertNull("The equalizer lives in Settings", bounds("Equalizer"))
             val start = System.currentTimeMillis()
             clickAction("15 min")
             await("sleep timer is set") {
@@ -1070,7 +1094,16 @@ class PlayerChromeTest {
             clickAction("Playback")
             node("Sleep timer")
             node("Crossfade · ordered playback")
-            node("EQUALIZER")
+            node("Equalizer")
+            clickAction("Back to Settings")
+            clickAction("Storage & backup")
+            node("Device storage")
+            node("Back up library")
+            node("Restore")
+            back()
+            clickAction("About Sonicove")
+            node("Version 1.0.0")
+            node("What’s new")
         } finally {
             app.settings.edit { if (before == null) it.remove(timer) else it[timer] = before }
             onMain { player.clearMediaItems(); player.release(); activity.finish() }
@@ -1257,16 +1290,31 @@ class PlayerChromeTest {
         accessibilityNode(label)?.let { node -> Rect().also(node::getBoundsInScreen) }
 
     private fun clickAction(label: String) {
-        node(label)
-        var action = accessibilityNode(label)
-        while (action != null && !action.isClickable) action = action.parent
-        assertTrue("$label has an accessible click action",
-            action?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
+        // The playlist sheet and its destination can briefly expose the same
+        // title. Resolve a fresh clickable ancestor when the sheet detaches.
+        await("$label has an accessible click action") {
+            var action = accessibilityNode(label)
+            while (action != null && !action.isClickable) action = action.parent
+            val handled = action?.isEnabled == true &&
+                action.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (!handled && android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            handled
+        }
     }
 
     private fun node(label: String): Rect {
         var result: Rect? = null
-        await(label) { bounds(label)?.also { result = it } != null }
+        // A node first cached while a page fades in may still report itself
+        // invisible after the transition. Requery without changing the timeout.
+        var refreshAt = SystemClock.uptimeMillis() + 350
+        await(label) {
+            val now = SystemClock.uptimeMillis()
+            if (now >= refreshAt && android.os.Build.VERSION.SDK_INT >= 33) {
+                automation.clearCache()
+                refreshAt = now + 350
+            }
+            bounds(label)?.also { result = it } != null
+        }
         return result!!
     }
 

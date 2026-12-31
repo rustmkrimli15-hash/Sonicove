@@ -5,6 +5,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -25,17 +28,13 @@ fun BackupPanel(app: Tronix, onReplace: () -> Unit) {
         }
     val open =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { pending = it }
-    Spacer(Modifier.height(16.dp))
-    Label("Local backup")
-    FlowRow(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        QuietButton(enabled = !running, onClick = { save.launch("Library.tronixbackup") }) {
-            Text("Back up library")
-        }
-        QuietButton(enabled = !running, onClick = { open.launch(arrayOf("*/*")) }) {
-            Text("Restore")
-        }
-        if (running) TextButton(onClick = task::cancel) { Text("Cancel") }
-    }
+    SectionLabel("Local backup")
+    val tint = MaterialTheme.colorScheme.primary
+    SettingsAction(Icons.Outlined.Backup, "Back up library", "Save sounds, playlists and settings to a file",
+        tint, enabled = !running) { save.launch("Library.tronixbackup") }
+    SettingsAction(Icons.Outlined.Restore, "Restore", "Merge or replace your library from a backup",
+        tint, enabled = !running) { open.launch(arrayOf("*/*")) }
+    if (running) TextButton(onClick = task::cancel) { Text("Cancel") }
     if (status.isNotBlank()) Text(status, Modifier.padding(bottom = 8.dp), color = Muted)
     pending?.let { uri ->
         AlertDialog(

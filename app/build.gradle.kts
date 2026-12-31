@@ -11,8 +11,8 @@ android {
         applicationId = "com.tronix.app"
         minSdk = 28
         targetSdk = 37
-        versionCode = 23
-        versionName = "0.9.9"
+        versionCode = 26
+        versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
@@ -20,7 +20,7 @@ android {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Only local preview builds use the same certificate as earlier installed previews.
+            // GitHub builds retain the original preview certificate for in-place updates.
             if (providers.gradleProperty("sonicovePreview").isPresent) {
                 signingConfig = signingConfigs.getByName("debug")
             }

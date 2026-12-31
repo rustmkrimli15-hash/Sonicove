@@ -129,6 +129,7 @@ internal fun PlayerChrome(
     navigate: (String) -> Unit,
     search: () -> Unit,
     searching: Boolean,
+    inlineSearch: Boolean,
     query: String,
     onQuery: (String) -> Unit,
     exitSearch: () -> Unit,
@@ -142,7 +143,12 @@ internal fun PlayerChrome(
     val tick = rememberTick()
     val glass = prefs.glass
     val expanded = page == "Player"
-    val glowStrength = prefs.glowLevel * glass.tint
+    val illumination by animateFloatAsState(when (basePage) {
+        "Settings", "Import", "Editor" -> .29f
+        "Library", "Playlists" -> .56f
+        else -> .78f
+    }, if (motion) tween(360) else snap(), label = "Page illumination")
+    val glowStrength = prefs.glowLevel * glass.tint * illumination
     var direction by remember { mutableIntStateOf(1) }
     val miniDrag = remember(sound?.id, expanded) { mutableFloatStateOf(0f) }
     val swipeOffset = animateFloatAsState(if (motion) miniDrag.floatValue else 0f,
@@ -157,9 +163,21 @@ internal fun PlayerChrome(
     val target = if (expanded) 1f else 0f
     val expansion = remember { Animatable(target) }
     val scroll = rememberScrollState()
-    val nav = hasFloatingNavigation(basePage)
+    val nav = hasFloatingNavigation(basePage) && !inlineSearch
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val mini = sound != null && basePage != "Editor" && basePage != "Queue" && !typing
+    val miniRequested = sound != null && basePage != "Editor" && basePage != "Queue" && !typing && !searching
+    val miniAppear by animateFloatAsState(
+        targetValue = if (miniRequested || expanded) 1f else 0f,
+        animationSpec = when {
+            !motion -> snap()
+            searching -> tween(105)
+            else -> spring(dampingRatio = .9f, stiffness = 460f)
+        }, label = "Mini-player appearance",
+    )
+    // Quick search retracts the bar before requesting the keyboard. It stays
+    // retracted if Back dismisses only the keyboard and the query is still open.
+    val exitingSearchBar = searching && !inlineSearch && !typing && miniAppear > 0f
+    val mini = miniRequested || (sound != null && exitingSearchBar)
     val latestClose by rememberUpdatedState(close)
     // Run the player page's first composition in pieces before anyone opens it. Its code is
     // still uncompiled after an install, and building it all in the opening frame skips the slide.
@@ -187,15 +205,9 @@ internal fun PlayerChrome(
     val scrollBars = remember(basePage, canHide, threshold) { DockScroll(threshold) { hidden = it } }
     val restoreDock: () -> Unit = remember(scrollBars) { { hidden = false } }
     val hide by animateFloatAsState(if (canHide && hidden) 1f else 0f,
-        if (motion) tween(if (frosted) 365 else 310, easing = FastOutSlowInEasing) else snap(), label = "Dock scroll")
+        if (motion) tween(if (frosted) 330 else 290, easing = FastOutSlowInEasing) else snap(), label = "Dock scroll")
     val navShift = (navHeight + bottomGap) * hide
     val overlay = nav && !searching && android.os.Build.VERSION.SDK_INT >= 31
-    val miniAppear by animateFloatAsState(
-        targetValue = if (mini || expanded) 1f else 0f,
-        animationSpec = if (motion) spring(dampingRatio = .86f, stiffness = 400f) else snap(),
-        label = "Mini-player appearance",
-    )
-
     // Smooth live elapsed position & progress for the floating mini-player.
     var miniProgress by remember(sound?.id, player) { mutableFloatStateOf(0f) }
     LaunchedEffect(sound?.id, player, playing, revision, expanded, mini) {
@@ -285,23 +297,29 @@ internal fun PlayerChrome(
             // When scrolled all the way up, let the pane follow a downward pull as well as
             // a header drag. Keep controls mounted until release so the scroll isn't cancelled.
             var bodyPull by remember(expanded, travel) { mutableFloatStateOf(0f) }
-            val follow by animateFloatAsState(if (morph) bodyPull else 0f,
-                if (morph && bodyPull == 0f) spring(dampingRatio = .88f, stiffness = 550f) else snap(), label = "Player pull")
+            val follow by animateFloatAsState(if (morph && expanded) bodyPull else 0f,
+                if (morph && expanded && bodyPull == 0f) spring(dampingRatio = .88f, stiffness = 550f) else snap(), label = "Player pull")
             val progress = when {
                 mini && motion && lift.floatValue > 0f -> lift.floatValue
                 morph || returning -> (drag?.let { 1f - it / travel }
-                    ?: (expansion.value - follow.coerceAtMost(.18f))).coerceIn(0f, 1f)
+                    ?: (expansion.value - if (expanded) follow.coerceIn(0f, 1f) else 0f)).coerceIn(0f, 1f)
                 else -> target
             }
             // A pull shows the page as it grows. Until it is prepared, wait for the point where it starts to appear.
-            val showPlayer = expanded || progress > if (pageStage < PLAYER_STAGES) .2f else 0f
+            val showPlayer = expanded || progress > if (pageStage < PLAYER_STAGES) .10f else 0f
             LaunchedEffect(showPlayer) { if (!showPlayer) scroll.scrollTo(0) }
 
             val paneTop = lerp(miniTop, 0.dp, progress)
             val paneBottom = lerp(miniBottom, height, progress)
             val inset = lerp(DockMargin, 0.dp, progress)
             val radius = lerp(miniHeight / 2, 0.dp, progress)
-            val controls = ((progress - .22f) / .64f).coerceIn(0f, 1f)
+            // One reversible timeline, also used while the user holds a partial pull.
+            fun phase(start: Float, end: Float): Float {
+                val t = ((progress - start) / (end - start)).coerceIn(0f, 1f)
+                return t * t * (3f - 2f * t)
+            }
+            val controls = phase(.34f, .54f)
+            val pageAlpha = 1f - phase(.02f, .44f)
             val contentReveal = rememberUpdatedState(controls)
             val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
             val artMargin = DockMargin + RingMargin + RingInset
@@ -313,7 +331,7 @@ internal fun PlayerChrome(
             val miniCoverY = miniTop + (miniHeight - MiniCover) / 2
             val animatedSize = lerp(MiniCover, cover, progress)
             // Reach the center early, so the page doesn't unfold from the left edge.
-            val across = 1f - (1f - progress).toDouble().pow(2.5).toFloat()
+            val across = phase(0f, .43f)
             val animatedX = lerp(miniCoverX + MiniCover / 2, coverX + cover / 2, across) - animatedSize / 2
             val animatedY = lerp(miniCoverY, coverY, progress)
             val miniOffsetPx = with(density) { (22.dp * (1f - miniAppear)).toPx() }
@@ -329,17 +347,20 @@ internal fun PlayerChrome(
                 (if (nav) navHeight - navShift else 0.dp)
             val gestureArea = systemBars.calculateBottomPadding()
             // Leave through the gesture area as well. Stopping above it left a strip that vanished at once.
-            val navSlide = navShift + gestureArea * hide
+            val navSlide = navShift + gestureArea * hide + 44.dp * progress
+            val navOpacity = (1f - phase(0f, .24f)) * (1f - hide * hide)
             val navTop = height - navHeight - bottomGap + navSlide
             // The page's fade ends at the gesture area. Carry it to the edge of the screen.
             if (overlay) Box(Modifier.align(Alignment.BottomCenter).offset(y = gestureArea)
                 .fillMaxWidth().height(gestureArea)
-                .graphicsLayer { alpha = (1f - progress * 1.6f).coerceAtLeast(0f) }
+                .graphicsLayer { alpha = pageAlpha }
                 .background((if (prefs.amoled) Color.Black else Obsidian).copy(.97f)))
             Column(
-                Modifier.fillMaxSize().graphicsLayer { alpha = (1f - progress * 1.6f).coerceAtLeast(0f) }
+                Modifier.fillMaxSize().graphicsLayer { alpha = pageAlpha }
                     .then(if (canHide) Modifier.nestedScroll(scrollBars) else Modifier)
-                    .dockBackdrop(overlay && progress < .65f, miniTop, if (mini) miniHeight else 0.dp, navTop, if (hide < 1f) navHeight else 0.dp, hide)
+                    .dockBackdrop(overlay && pageAlpha > 0f, miniTop,
+                        if (mini && progress < .18f) miniHeight else 0.dp,
+                        navTop, if (navOpacity > 0f) navHeight else 0.dp, hide, phase(0f, .18f))
                     .then(if (expanded) Modifier.clearAndSetSemantics {} else Modifier),
             ) {
                 // Lists scroll beneath the glass, but the final row can always clear both pills.
@@ -378,34 +399,36 @@ internal fun PlayerChrome(
                 layout(page.width, page.height) { page.place(if (showPlayer) 0 else page.width * 2, 0) }
             }) {
                 Box(Modifier.matchParentSize().blockTouches())
-                val controlsEnabled = expanded && !dragging && progress >= .84f
-                val pullDown = remember(scroll, dismissDistance, travel, expanded) {
+                val controlsEnabled = expanded && !dragging && (progress >= .84f || bodyPull > 0f)
+                val pullDown = remember(scroll, dismissDistance, travel, expanded, motion) {
                     object : NestedScrollConnection {
-                        var pulled = 0f
+                        // Do not commit a dismissal until release. Reversing the
+                        // pull first returns the pane, then scrolls its contents.
+                        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                            if (source != NestedScrollSource.UserInput || bodyPull <= 0f || available.y >= 0f)
+                                return Offset.Zero
+                            val consumed = available.y.coerceAtLeast(-bodyPull * travel)
+                            bodyPull = (bodyPull + consumed / travel).coerceAtLeast(0f)
+                            return Offset(0f, consumed)
+                        }
                         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                            if (source == NestedScrollSource.UserInput && scroll.value == 0) {
-                                pulled = (pulled + available.y).coerceAtLeast(0f)
-                                bodyPull = (pulled / travel) / (1f + .36f * pulled / dismissDistance)
-                                if (pulled > dismissDistance) {
-                                    pulled = 0f
-                                    bodyPull = 0f
-                                    latestClose()
-                                }
-                                if (available.y > 0f) return Offset(0f, available.y)
-                            } else {
-                                pulled = 0f
-                                bodyPull = 0f
+                            if (expanded && source == NestedScrollSource.UserInput && scroll.value == 0 && available.y > 0f) {
+                                bodyPull = (bodyPull + available.y / travel).coerceAtMost(1f)
+                                return Offset(0f, available.y)
                             }
                             return Offset.Zero
                         }
                         override suspend fun onPreFling(available: Velocity): Velocity {
-                            if (pulled > dismissDistance * .26f && available.y > with(density) { 920.dp.toPx() }) {
-                                releaseSpeed = -(available.y / travel).coerceAtMost(4f)
+                            val distance = bodyPull * travel
+                            if (distance == 0f) return Velocity.Zero
+                            if ((distance > dismissDistance && available.y > -700f * density.density) ||
+                                (distance > dismissDistance * .26f && available.y > 920f * density.density)) {
+                                if (motion) drag = distance
+                                releaseSpeed = -(available.y / travel).coerceIn(0f, 4f)
                                 latestClose()
                             }
-                            pulled = 0f
                             bodyPull = 0f
-                            return Velocity.Zero
+                            return Velocity(0f, available.y)
                         }
                     }
                 }
@@ -485,7 +508,7 @@ internal fun PlayerChrome(
                         onDragEnd = {
                             val speed = velocity.calculateVelocity().y
                             releaseSpeed = (-speed / travel).coerceIn(-4f, 4f)
-                            if (distance - start >= dismissDistance ||
+                            if ((distance - start >= dismissDistance && speed > -700.dp.toPx()) ||
                                 (distance - start > 22.dp.toPx() && speed > 920.dp.toPx())) latestClose()
                             dragging = false
                         },
@@ -495,7 +518,7 @@ internal fun PlayerChrome(
                 Row(
                     Modifier.fillMaxWidth().offset(y = paneTop).height(PlayerHeader)
                         .padding(horizontal = 14.dp).then(inactive)
-                        .graphicsLayer { alpha = ((progress - .12f) / .55f).coerceIn(0f, 1f) },
+                        .graphicsLayer { alpha = phase(.68f, .94f) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = close, enabled = expanded) {
@@ -542,15 +565,15 @@ internal fun PlayerChrome(
                 Box(Modifier.matchParentSize().zIndex(if (expanded) 0f else 1f).then(
                     if (enableFloating) Modifier else Modifier.clearAndSetSemantics {}
                 )) {
-                    if (nav && hide < 1f && progress < .34f) {
+                    if (nav && navOpacity > 0f) {
                         FloatingNavigation(
                             basePage, accent, background, motion, navHeight, enableFloating && hide < .4f, navigate, search,
                             searching, query, onQuery, exitSearch,
                             Modifier.align(Alignment.BottomCenter).padding(
                                 start = NavMargin, end = NavMargin, bottom = bottomGap,
                             ).graphicsLayer {
-                                alpha = (1f - 3f * progress).coerceAtLeast(0f) * (1f - hide * hide)
-                                translationY = (navSlide + 44.dp * progress).toPx()
+                                alpha = navOpacity
+                                translationY = navSlide.toPx()
                                 val navScale = lerp(1f, .96f, progress)
                                 scaleX = navScale
                                 scaleY = navScale
@@ -562,7 +585,7 @@ internal fun PlayerChrome(
                             Modifier.offset(y = miniTop).padding(horizontal = DockMargin)
                                 .fillMaxWidth().height(miniHeight).clip(CircleShape)
                                 .graphicsLayer {
-                                    alpha = (1f - progress * 4f).coerceAtLeast(0f) * miniAppear
+                                    alpha = (1f - phase(.04f, .23f)) * miniAppear
                                     translationY = (paneTop - miniTop).toPx() * .45f
                                     translationX = (animatedX - miniCoverX + (animatedSize - MiniCover) / 2).toPx()
                                     if (!expanded && progress == 0f) {
@@ -587,10 +610,14 @@ internal fun PlayerChrome(
                                             miniDrag.floatValue = 0f
                                             if (vertical == true) {
                                                 val v = -speed.calculateVelocity().y
-                                                if ((delta.y < -36.dp.toPx() && v > -700.dp.toPx()) || (delta.y < -14.dp.toPx() && v > 700.dp.toPx())) {
+                                                val projected = -delta.y + v.coerceIn(-2400.dp.toPx(), 2400.dp.toPx()) * .14f
+                                                if (delta.y < -14.dp.toPx() && (projected > travel * .32f || v > 780.dp.toPx())) {
                                                     releaseSpeed = (v / travel).coerceIn(0f, 4f)
                                                     open()
-                                                } else returning = lift.floatValue > 0f
+                                                } else {
+                                                    releaseSpeed = (v / travel).coerceIn(-4f, 0f)
+                                                    returning = lift.floatValue > 0f
+                                                }
                                             } else if (abs(delta.x) > 42.dp.toPx()) {
                                                 direction = if (delta.x < 0) 1 else -1
                                                 if (delta.x < 0) player?.seekToNextMediaItem()
@@ -614,8 +641,8 @@ internal fun PlayerChrome(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 MiniContent(sound, playing, miniProgress, accent, motion, swipeOffset, direction,
-                                    showArtwork = false, onOpen = if (enableFloating) open else null,
-                                    toggle = if (enableFloating) toggle else null,
+                                    showArtwork = false, onOpen = if (enableFloating && miniRequested) open else null,
+                                    toggle = if (enableFloating && miniRequested) toggle else null,
                                     previous = { direction = -1; player?.seekToPrevious() },
                                     next = { direction = 1; player?.seekToNext() })
                             }
@@ -624,6 +651,18 @@ internal fun PlayerChrome(
                 }
             }
 
+            // At intermediate sizes the full title would be scaled to a few pixels.
+            // Keep a readable caption directly beneath the moving artwork instead.
+            if (sound != null && progress > .13f && progress < .44f && !wide) {
+                Box(Modifier.fillMaxWidth().offset(y = animatedY + animatedSize + 7.dp)
+                    .clearAndSetSemantics {}.graphicsLayer {
+                        alpha = phase(.13f, .23f) * (1f - phase(.32f, .43f))
+                    }, contentAlignment = Alignment.Center) {
+                    Text(sound.title, Modifier.padding(horizontal = 32.dp), maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, fontSize = 15.sp,
+                        fontFamily = TronixHeadlineFont, fontWeight = FontWeight.Bold)
+                }
+            }
             if (sound != null && (mini || showPlayer)) {
                 val clipTop = minOf(PlayerHeader * progress, miniTop)
                 // Measure the cover once. Transform the same texture between the ring and player.
@@ -715,9 +754,9 @@ internal fun RowScope.MiniContent(
                         fontWeight = FontWeight.Bold, fontFamily = TronixHeadlineFont,
                         fontSize = if (textWidth < 120.dp) 14.sp else 16.sp, lineHeight = 19.sp,
                         maxLines = 1, overflow = if (motion) TextOverflow.Clip else TextOverflow.Ellipsis)
-                    if (artist.isNotBlank()) {
+                    if (artist.isNotBlank() && !narrow) {
                         Spacer(Modifier.height(3.dp))
-                        Text(artist, Modifier.padding(start = 4.dp), color = Color.White.copy(.82f), fontSize = if (narrow) 11.sp else 13.sp, lineHeight = 16.sp,
+                        Text(artist, Modifier.padding(start = 4.dp), color = Color.White.copy(.82f), fontSize = 13.sp, lineHeight = 16.sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -812,10 +851,10 @@ internal fun GlassSurface(
     val glow = prefs.ambientGlow && !prefs.amoled
     val strength = intensity.tint * prefs.glowLevel
     val liquid = 1f - frost
-    val rim = (1f - expansion) * (.63f + .37f * liquid)
+    val rim = (1f - expansion) * (.48f + .52f * liquid)
     val phase = LocalGlowPhase.current
     val border = remember(rim, tint) { Brush.linearGradient(listOf(
-        Color.White.copy(.64f * rim), tint.copy(.28f * rim), Color.White.copy(.09f * rim),
+        Color.White.copy(.48f * rim), tint.copy(.28f * rim), Color.White.copy(.09f * rim),
         tint.copy(.18f * rim), Color.White.copy(.39f * rim))) }
     val smoked = when {
         playerSurface -> lerp(Color(0xFF141415), tint, .20f * (1f - expansion))
@@ -824,10 +863,13 @@ internal fun GlassSurface(
     }
     val base = lerp(smoked, lerp(Color(0xFF10121E), lerp(companion, tint, .38f), .22f), frost)
     // Keep a neutral tint behind the glyphs while the content passes beneath them.
-    val transmission = clear * (1f - .12f * frost)
+    // The expanding pane moves beyond the dock blur. Build up its dark backing
+    // before Home text can show through the player.
+    val backing = if (playerSurface) (expansion / .18f).coerceIn(0f, 1f) else 0f
+    val transmission = clear * (1f - .37f * frost)
     val openness = when {
-        playerSurface -> .94f
-        searchSurface -> .72f
+        playerSurface -> .96f - .84f * backing
+        searchSurface -> .61f
         else -> .81f
     }
     Box(modifier.clip(shape).background(base.copy(alpha = 1f - transmission * openness))
@@ -848,7 +890,7 @@ internal fun GlassSurface(
             val sheen = Brush.linearGradient(listOf(
                 Color.White.copy(.135f), Color.Transparent, Color.White.copy(.035f), Color.Transparent),
                 end = Offset(size.width * .84f, size.height * .55f))
-            val glint = Brush.radialGradient(listOf(Color.White.copy(.28f), Color.Transparent),
+            val glint = Brush.radialGradient(listOf(Color.White.copy(.21f), Color.Transparent),
                 Offset.Zero, size.width * .31f + 1f)
             val r = size.width.coerceAtLeast(1f) * (.55f + frost * .28f)
             fun light(color: Color, x: Float, y: Float) = Brush.radialGradient(
@@ -856,8 +898,8 @@ internal fun GlassSurface(
             val left = light(companion, .06f, .50f)
             val top = light(tint, .50f, -.12f)
             val right = light(detail, .98f, .88f)
-            val power = (if (playerSurface) .49f - .25f * liquid * (1f - expansion)
-                else .26f * frost) * strength.coerceAtMost(1.42f) *
+            val power = (if (playerSurface) .37f - .16f * liquid * (1f - expansion)
+                else .19f * frost) * strength.coerceAtMost(1.42f) *
                 (.08f + .92f * clear) * (1f - frost * .33f)
             onDrawBehind {
                 if (glow && power > 0f) {
@@ -874,7 +916,7 @@ internal fun GlassSurface(
                             drawCircle(glint, size.width * .31f, Offset.Zero, liquid * rim)
                         }
                     }
-                    if (frost > 0f) drawRect(frostGrain, alpha = .009f * frost * rim)
+                    if (frost > 0f) drawRect(frostGrain, alpha = .016f * frost * rim)
                 }
             }
         })
@@ -886,8 +928,8 @@ internal fun GlassSurface(
         }
         val contrast = ((androidx.compose.ui.graphics.lerp(tint, companion, .5f).luminance() - .40f)
             .coerceIn(0f, .6f) * transmission)
-        val shade = if (playerSurface) .115f + .12f * transmission + .045f * frost + .18f * contrast
-            else .07f * frost + .23f * contrast
+        val shade = if (playerSurface) .105f + .12f * transmission + .076f * frost + .26f * contrast
+            else .09f * frost + .28f * contrast
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
             background.copy(shade * .68f), background.copy(shade + .29f * expansion)))))
         content()
@@ -932,9 +974,7 @@ private fun FloatingNavigation(
 ) {
     val tick = rememberTick()
     val reveal by animateFloatAsState(if (searching) 1f else 0f,
-        if (motion) tween(315, easing = FastOutSlowInEasing) else snap(), label = "Search expansion")
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
+        if (motion) tween(275, easing = FastOutSlowInEasing) else snap(), label = "Search expansion")
     BoxWithConstraints(modifier.fillMaxWidth().height(navHeight), contentAlignment = Alignment.CenterEnd) {
         val available = maxWidth
         if (reveal < 1f) {
@@ -942,9 +982,8 @@ private fun FloatingNavigation(
             GlassSurface(
                 Modifier.align(Alignment.CenterStart).width(available - navHeight - SearchGap).fillMaxHeight().blockTouches()
                     .graphicsLayer {
-                        alpha = (1f - reveal * 2f).coerceAtLeast(0f)
-                        scaleX = 1f - reveal * .16f
-                        scaleY = scaleX
+                        alpha = (1f - reveal * 3f).coerceAtLeast(0f)
+                        translationX = -reveal * 22.dp.toPx()
                     }.then(if (tabsEnabled) Modifier else Modifier.clearAndSetSemantics {}),
                 navHeight / 2,
                 accent,
@@ -953,7 +992,8 @@ private fun FloatingNavigation(
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val fontScale = LocalDensity.current.fontScale
                     val compact = maxWidth < 240.dp || fontScale > 1.08f
-                    val extra = if (compact) .92f else 1.66f
+                    val iconsOnly = maxWidth < 232.dp || fontScale > 1.35f
+                    val extra = if (iconsOnly) .28f else if (compact) .92f else 1.66f
                     val slot = (maxWidth - 12.dp) / (tabs.size + extra)
                     val lensWidth = slot * (1f + extra)
                     val selection = updateTransition(page, label = "Navigation")
@@ -974,11 +1014,11 @@ private fun FloatingNavigation(
                         .graphicsLayer {
                             val delta = (position.value - trail.value).coerceIn(-1f, 1f)
                             val stretch = abs(delta)
-                            translationX = -delta * size.width * if (frost) .025f else .055f
-                            scaleX = 1f + stretch * if (frost) .075f else .17f
+                            translationX = -delta * size.width * if (frost) .019f else .038f
+                            scaleX = 1f + stretch * if (frost) .05f else .115f
                             scaleY = 1f - stretch * .045f
                         }
-                        .background(Brush.verticalGradient(listOf(lerp(accent, Color.White, .16f).copy(.44f), accent.copy(.26f), accent.copy(.21f))), CircleShape)
+                        .background(Brush.verticalGradient(listOf(lerp(accent, Color.White, .12f).copy(.33f), accent.copy(.22f), accent.copy(.19f))), CircleShape)
                         .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(.38f),
                             accent.copy(.12f), Color.White.copy(.22f))), CircleShape))
                     // Fixed text measurements and hit areas. Only placement changes while the lens travels.
@@ -1012,7 +1052,7 @@ private fun FloatingNavigation(
                                     onClick = { if (!active) tick(); navigate(label) }) else Modifier)
                                 .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
                                 if (!frost) Box(Modifier.matchParentSize().clip(CircleShape).glassPress(source))
-                                val showLabel = !compact || fontScale <= 1.45f
+                                val showLabel = !iconsOnly
                                 val wordWidth = if (compact) 0.dp else minOf(lensWidth - 32.dp,
                                     (label.length * (if (lensWidth < 122.dp) 7.1f else 7.7f) + 8f).dp)
                                 Icon(icon, null, Modifier.size(23.dp)
@@ -1027,7 +1067,7 @@ private fun FloatingNavigation(
                                     .requiredWidth(if (compact) lensWidth else lensWidth - 28.dp)
                                     .offset { IntOffset(if (compact) 0 else (15.dp * amount.value).roundToPx(), 0) }
                                     .graphicsLayer {
-                                        alpha = ((amount.value - .44f) / .56f).coerceIn(0f, 1f)
+                                        alpha = ((amount.value - .56f) / .44f).coerceIn(0f, 1f)
                                         translationY = if (compact) 12.dp.toPx() else 0f
                                     }.clearAndSetSemantics {},
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -1043,43 +1083,55 @@ private fun FloatingNavigation(
         }
         GlassSurface(
             Modifier.width(lerp(navHeight, available, reveal)).fillMaxHeight().blockTouches(),
-            navHeight / 2, accent, background, searchSurface = !searching,
+            navHeight / 2, accent, background, searchSurface = true,
         ) {
-            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(navHeight).then(
-                    if (enabled && !searching) Modifier.clickable(role = Role.Button) { tick(); search() }
-                        .semantics { contentDescription = "Quick search" }
-                    else Modifier
-                ), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Search, null, Modifier.size(23.dp), tint = if (searching) accent else Color.White)
-                }
-                if (searching && reveal > .5f && enabled) {
-                    LaunchedEffect(Unit) {
-                        withFrameNanos { }
-                        focus.requestFocus()
-                        keyboard?.show()
-                    }
-                    BasicTextField(
-                        value = query, onValueChange = onQuery, singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White),
-                        modifier = Modifier.weight(1f).focusRequester(focus)
-                            .semantics { contentDescription = "Search sounds" },
-                        cursorBrush = SolidColor(accent),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
-                        decorationBox = { field ->
-                            Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
-                                if (query.isEmpty()) Text("Search sounds", color = Muted, maxLines = 1)
-                                field()
-                            }
-                        },
-                    )
-                    IconButton(onClick = { keyboard?.hide(); onQuery(""); exitSearch() }) {
-                        Icon(Icons.Rounded.Close, "Close search")
-                    }
-                    Spacer(Modifier.width(6.dp))
-                }
+            SearchEntry(query, onQuery, exitSearch, accent, navHeight, enabled, searching,
+                reveal, { tick(); search() })
+        }
+    }
+}
+
+@Composable
+internal fun SearchEntry(
+    query: String, onQuery: (String) -> Unit, exitSearch: () -> Unit,
+    accent: Color, navHeight: Dp, enabled: Boolean = true, searching: Boolean = true,
+    reveal: Float = 1f, search: () -> Unit = {},
+) {
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(navHeight).then(
+            if (enabled && !searching) Modifier.clickable(role = Role.Button) { search() }
+                .semantics { contentDescription = "Quick search" }
+            else Modifier
+        ), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.Search, null, Modifier.size(23.dp), tint = if (searching) accent else Color.White)
+        }
+        if (searching && reveal > .38f && enabled) {
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                focus.requestFocus()
+                keyboard?.show()
             }
+            BasicTextField(
+                value = query, onValueChange = onQuery, singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White),
+                modifier = Modifier.weight(1f).focusRequester(focus)
+                    .semantics { contentDescription = "Search sounds" },
+                cursorBrush = SolidColor(accent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                decorationBox = { field ->
+                    Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) Text("Search sounds", color = Muted, maxLines = 1)
+                        field()
+                    }
+                },
+            )
+            IconButton(onClick = { keyboard?.hide(); onQuery(""); exitSearch() }) {
+                Icon(Icons.Rounded.Close, "Close search")
+            }
+            Spacer(Modifier.width(6.dp))
         }
     }
 }

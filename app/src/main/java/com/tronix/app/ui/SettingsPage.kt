@@ -2,6 +2,12 @@ package com.tronix.app.ui
 
 import android.content.Intent
 import androidx.compose.animation.*
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.rememberTransition
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -9,6 +15,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
@@ -18,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -50,6 +59,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun SettingsPage(
+    actions: @Composable RowScope.() -> Unit,
     previewGlass: (Float?) -> Unit,
     app: Tronix,
     prefs: TronixPrefs,
@@ -69,12 +79,9 @@ internal fun SettingsPage(
     var cacheBytes by remember { mutableLongStateOf(0L) }
     var cacheMessage by remember { mutableStateOf("") }
 
-    LaunchedEffect(cacheMessage) {
-        freeBytes = withContext(Dispatchers.IO) { app.filesDir.usableSpace }
-        cacheBytes = withContext(Dispatchers.IO) {
-            dirSize(File(app.cacheDir, "exports")) + dirSize(File(app.cacheDir, "waveforms"))
-        }
-    }
+    var totalBytes by remember { mutableLongStateOf(0L) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var clearing by remember { mutableStateOf(false) }
 
     fun <T> update(key: Preferences.Key<T>, value: T) {
         scope.launch { app.settings.edit { it[key] = value } }
@@ -85,98 +92,100 @@ internal fun SettingsPage(
     var destination by rememberSaveable { mutableStateOf("") }
     val revealDock = LocalRevealDock.current
     LaunchedEffect(destination) { revealDock() }
-    androidx.activity.compose.BackHandler(visible && destination.isNotEmpty()) { destination = "" }
-    AnimatedContent(destination, transitionSpec = {
+    val navigation = remember { SeekableTransitionState(destination) }
+    val route = rememberTransition(navigation, label = "Settings navigation")
+    LaunchedEffect(destination) {
+        if (motion) navigation.animateTo(destination) else navigation.snapTo(destination)
+    }
+    androidx.activity.compose.PredictiveBackHandler(visible && destination.isNotEmpty()) { events ->
+        try {
+            events.collect { if (motion) navigation.seekTo(it.progress.coerceIn(0f, 1f), "") }
+            destination = ""
+        } catch (cancelled: CancellationException) {
+            scope.launch { navigation.animateTo(destination) }
+            throw cancelled
+        }
+    }
+    val firstVisit = remember { mutableStateOf(true) }
+    LaunchedEffect(destination) { if (destination.isNotEmpty()) firstVisit.value = false }
+    route.AnimatedContent(transitionSpec = {
         if (!motion) EnterTransition.None togetherWith ExitTransition.None
         else {
             val direction = if (targetState.isEmpty()) -1 else 1
-            (slideInHorizontally(tween(310)) { direction * it / 4 } + fadeIn(tween(230, 45)))
-                .togetherWith(slideOutHorizontally(tween(235)) { -direction * it / 6 } + fadeOut(tween(150)))
+            (slideInHorizontally(tween(285)) { direction * it / 4 } + fadeIn(tween(170, 32)))
+                .togetherWith(slideOutHorizontally(tween(225)) { -direction * it / 5 } + fadeOut(tween(145)))
         }
-    }, label = "Settings navigation") { page ->
+    }) { page ->
     Column(Modifier.fillMaxSize()) {
-        if (page.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                val compact = with(LocalDensity.current) {
-                    androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width.toDp() < 360.dp ||
-                        fontScale > 1.12f
+        Row(Modifier.fillMaxWidth().padding(start = if (page.isEmpty()) 22.dp else 8.dp,
+            end = 10.dp, top = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (page.isNotEmpty()) {
+                IconButton(onClick = { destination = "" }) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to Settings")
                 }
-                if (compact) {
-                    IconButton(onClick = { destination = "" }) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to Settings")
-                    }
-                } else {
-                    TextButton(onClick = { destination = "" }) { Text("‹  Settings") }
-                }
-                Text(page, modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleMedium, fontFamily = TronixHeadlineFont,
-                    fontWeight = FontWeight.Bold)
-                IconBadge(when (page) {
-                    "Appearance" -> Icons.Rounded.Palette
-                    "Playback" -> Icons.Rounded.GraphicEq
-                    "Library" -> Icons.Rounded.LibraryMusic
-                    "Downloads & imports" -> Icons.Rounded.Download
-                    "Storage & backup" -> Icons.Rounded.Storage
-                    else -> Icons.Rounded.Info
-                }, accent)
             }
+            Text(page.ifEmpty { "Settings" }, Modifier.weight(1f),
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                fontFamily = TronixHeadlineFont, fontWeight = FontWeight.Bold,
+                letterSpacing = (-.6).sp,
+                fontSize = if (page.isEmpty()) 32.sp else 23.sp,
+                lineHeight = if (page.isEmpty()) 38.sp else 27.sp)
+            if (page.isEmpty()) actions()
         }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val appearance = page == "Appearance"
+    val screen = androidx.compose.ui.platform.LocalConfiguration.current
+    val pin = appearance && screen.screenHeightDp >= 700 && LocalDensity.current.fontScale <= 1.3f
+    val preview: @Composable () -> Unit = {
+        SegmentBar(listOf("Colors", "Motion", "Layout", "Home"), tab) { tab = it }
+        SettingsReveal(tab != 3) { AppearanceSample(prefs, accent, visible && motion, current, tab == 1) }
+    }
+    if (pin) Column(Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) { preview() }
+    val scroll = if (page.isEmpty()) menuScroll else key(tab) { rememberScrollState() }
     Column(
-        Modifier.fillMaxWidth().weight(1f).verticalScroll(if (page.isEmpty()) menuScroll else rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 8.dp).padding(bottom = LocalDockInset.current),
+        Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll)
+            .padding(horizontal = 20.dp, vertical = 8.dp).padding(bottom = LocalDockInset.current + 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (page.isEmpty()) {
-            Title("Settings")
             val sections = listOf(
-                Triple(Icons.Rounded.Palette, "Appearance", "Home, colors and motion"),
-                Triple(Icons.Rounded.GraphicEq, "Playback", "EQ, timer and crossfade"),
-                Triple(Icons.Rounded.LibraryMusic, "Library", "Layout, sorting and stats"),
-                Triple(Icons.Rounded.Download, "Downloads & imports", "History and notifications"),
-                Triple(Icons.Rounded.Storage, "Storage & backup", "Cache, backup and restore"),
-                Triple(Icons.Rounded.Info, "About Sonicove", "Version 0.9.9 · What’s new"),
+                Triple(Icons.Outlined.Palette, "Appearance", "Glass, motion and layout"),
+                Triple(Icons.Outlined.GraphicEq, "Playback", "Equalizer, sleep timer and crossfade"),
+                Triple(Icons.Outlined.LibraryMusic, "Library", "Sorting and listening history"),
+                Triple(Icons.Outlined.Download, "Downloads & imports", "Saved sounds and notifications"),
+                Triple(Icons.Outlined.Storage, "Storage & backup", "Cache, backup and restore"),
+                Triple(Icons.Outlined.Info, "About Sonicove", "1.0.0 · What’s new"),
             )
-            for (group in sections.chunked(3)) {
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Column {
-                        group.forEachIndexed { index, (icon, name, detail) ->
-                            if (index > 0) HorizontalDivider(Modifier.padding(start = 68.dp), color = Color.White.copy(.07f))
-                            ListItem(
-                                modifier = Modifier.pressAction { tick(); destination = name },
-                                leadingContent = { IconBadge(icon, accent) },
-                                headlineContent = { Text(name, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) },
-                                supportingContent = { Text(detail, color = Muted, fontSize = 13.sp) },
-                                trailingContent = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) },
-                                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                            )
-                        }
+            val colors = listOf(accent, LocalCompanionColor.current.value, LocalDetailColor.current.value)
+            Column {
+                sections.forEachIndexed { index, (icon, name, detail) ->
+                    if (index == 3 || index == 5) {
+                        HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Color.White.copy(.10f))
                     }
+                    val tint = androidx.compose.ui.graphics.lerp(accent, colors[index % 3], .50f)
+                    val intro = if (firstVisit.value) Modifier.reveal(index, 7) else Modifier
+                    SettingsAction(icon, name, detail, tint, intro) { tick(); destination = name }
                 }
             }
         }
         if (page == "Appearance") {
-            var tab by rememberSaveable { mutableIntStateOf(0) }
+
             DisposableEffect(Unit) { onDispose { previewGlass(null) } }
             var transparency by remember(prefs.transparency) { mutableFloatStateOf(prefs.transparency) }
-            SegmentBar(listOf("Colors", "Motion", "Layout", "Home"), tab) { tab = it }
-            if (tab != 3 && current == null) {
-                Label("Live preview")
-                AppearanceSample(prefs, accent, visible && motion)
-            }
+            if (!pin) preview()
             val entrance = Modifier.panelEntrance(tab)
-            key(tab) {
-                Column(entrance, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(if (motion) entrance.animateContentSize(tween(225)) else entrance, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                key(tab) {
                     when (tab) {
                         0 -> {
-                            GlassCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                            SettingsSection(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(vertical = 6.dp)) {
                                     AppearanceChoices("Player glass", GlassStyle.entries, prefs.glassStyle, { it.label }) {
                                         update(glassStyleKey, it.name)
                                     }
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Transparency", style = MaterialTheme.typography.titleSmall)
+                                        Text("Transparency", fontSize = 16.sp, fontWeight = FontWeight.Medium)
                                         Text("%.0f%%".format(transparency * 100), color = accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                     ToneSlider(transparency, { transparency = it; previewGlass(it) },
@@ -187,7 +196,7 @@ internal fun SettingsPage(
                                     }
                                 }
                             }
-                            GlassCard(Modifier.fillMaxWidth(), radius = 22.dp, accent = accent) {
+                            SettingsSection(Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(vertical = 4.dp)) {
                                     ToggleRow(
                                         icon = Icons.Rounded.DarkMode,
@@ -208,8 +217,8 @@ internal fun SettingsPage(
                                     )
                                 }
                             }
-                            GlassCard(Modifier.fillMaxWidth(), radius = 22.dp, accent = accent) {
-                                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            SettingsSection(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(vertical = 8.dp)) {
                                     Text(
                                         "Accent theme",
                                         style = MaterialTheme.typography.titleSmall,
@@ -265,7 +274,7 @@ internal fun SettingsPage(
                             }
                         }
                         1 -> {
-                            GlassCard(Modifier.fillMaxWidth(), radius = 22.dp, accent = accent) {
+                            SettingsSection(Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(vertical = 4.dp)) {
                                     ToggleRow(
                                         icon = Icons.Rounded.BlurOn,
@@ -301,20 +310,20 @@ internal fun SettingsPage(
                                     )
                                 }
                             }
-                            if (prefs.ambientGlow && !prefs.amoled) SettingsGroup {
+                            SettingsReveal(prefs.ambientGlow && !prefs.amoled) { SettingsGroup {
                                 AppearanceChoices("Glow intensity", listOf(.6f, 1f, 1.35f), prefs.glowLevel,
                                     { when (it) { .6f -> "Low"; 1f -> "Medium"; else -> "High" } }
                                 ) { update(glowLevelKey, it) }
-                                if (prefs.drift && motion) {
+                                SettingsReveal(prefs.drift && motion) {
                                     AppearanceChoices("Glow speed", listOf(18000, 11000, 7000), prefs.glowPeriod,
                                         { when (it) { 18000 -> "Slow"; 11000 -> "Steady"; else -> "Fast" } }
                                     ) { update(glowPeriodKey, it) }
                                 }
-                            }
+                            } }
                         }
                         2 -> {
-                            GlassCard(Modifier.fillMaxWidth(), radius = 22.dp, accent = accent) {
-                                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            SettingsSection(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(vertical = 8.dp)) {
                                     AppearanceChoices("Interface density", InterfaceDensity.entries, prefs.density, { it.label }) { choice ->
                                         update(densityKey, choice.name)
                                     }
@@ -334,12 +343,17 @@ internal fun SettingsPage(
                         3 -> {
                             var name by rememberSaveable { mutableStateOf(prefs.displayName) }
                             GlassField(name, { name = it.take(32) }, "Home display name", trailingIcon = { TextButton(onClick = { update(nameKey, name.trim()) }) { Text("Save") } })
-                            Label("Show on Home")
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                for (section in listOf("Playlists", "Recently played", "Recently added", "Favourites")) {
-                                    GlassChip(section, section !in prefs.hidden) {
-                                        update(sectionsKey, if (section in prefs.hidden) prefs.hidden - section else prefs.hidden + section)
-                                    }
+                            SectionLabel("Show on Home")
+                            for (section in listOf("Playlists", "Recently played", "Recently added", "Favourites")) {
+                                val shown = section !in prefs.hidden
+                                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .toggleable(shown, role = androidx.compose.ui.semantics.Role.Switch) {
+                                        tick()
+                                        update(sectionsKey, if (it) prefs.hidden - section else prefs.hidden + section)
+                                    }, verticalAlignment = Alignment.CenterVertically) {
+                                    Text(section, Modifier.weight(1f))
+                                    GlassSwitch(shown, true)
                                 }
                             }
                         }
@@ -351,7 +365,7 @@ internal fun SettingsPage(
         AudioOptions(app, prefs)
         
 
-        GlassCard(Modifier.fillMaxWidth(), radius = 22.dp, accent = accent) {
+        SettingsSection(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(vertical = 4.dp)) {
                 ToggleRow(
                     icon = Icons.Rounded.FastForward,
@@ -397,8 +411,8 @@ internal fun SettingsPage(
             }
         }
 
-        GlassCard(Modifier.fillMaxWidth(), radius = 22.dp, accent = accent) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        SettingsSection(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(vertical = 8.dp)) {
                 AppearanceChoices(
                     "Default playback speed",
                     speedChoices,
@@ -424,21 +438,9 @@ internal fun SettingsPage(
 
         }
         if (page == "Library") {
-            SettingsGroup {
-                val minutes = sounds.sumOf { it.duration } / 60000
-                Label("Your library")
-                Text("${sounds.size.countLabel("sound")} · ${sounds.count { it.liked }} liked · " +
-                    if (minutes == 0L) time(sounds.sumOf { it.duration }) else "${minutes / 60}h ${minutes % 60}m")
-                Label("Listening statistics")
-                Text("${sounds.sumOf { it.plays.toLong() }.countLabel("play")} · ${sounds.count { it.plays > 0 }.countLabel("sound")}")
-                sounds.filter { it.plays > 0 }.sortedByDescending { it.plays }.take(5).forEachIndexed { rank, track ->
-                    Text("${rank+1}.  ${track.title} · ${track.plays.countLabel("play")}", color = Muted, maxLines = 2,
-                        overflow = TextOverflow.Ellipsis)
-                }
-            }
-        
-        SectionLabel("Library & display")
-        GlassCard(Modifier.fillMaxWidth(), radius = 22.dp, accent = accent) {
+            ListeningSummary(sounds, accent)
+        SectionLabel("Display")
+        SettingsSection(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(vertical = 4.dp)) {
                 ToggleRow(
                     icon = Icons.Rounded.GraphicEq,
@@ -469,8 +471,8 @@ internal fun SettingsPage(
             }
         }
 
-        GlassCard(Modifier.fillMaxWidth(), radius = 22.dp, accent = accent) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        SettingsSection(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(vertical = 8.dp)) {
                 AppearanceChoices(
                     "Default library sort",
                     sortChoices,
@@ -493,27 +495,21 @@ internal fun SettingsPage(
 
         }
         if (page == "Downloads & imports") {
-        SectionLabel("Saved sounds by source")
-        GlassCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val counts = remember(sounds) {
-                    sounds.groupingBy { it.source.ifBlank { "Other" } }.eachCount().entries.sortedByDescending { it.value }
-                }
-                if (counts.isEmpty()) Text("No saved sounds yet", color = Muted)
-                for ((source, count) in counts) {
-                    Row {
-                        Text(source, Modifier.weight(1f))
-                        Text(count.toString(), color = accent)
-                    }
-                }
+            val counts = remember(sounds) {
+                sounds.groupingBy { it.source.ifBlank { "Other" } }.eachCount().entries.sortedByDescending { it.value }
             }
-        }
-        QuietButton(onClick = openImports, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Import sounds & view history") }
-        
+            SectionLabel("Saved sounds by source")
+            if (counts.isEmpty()) Text("Import your first sound to see its source here.", color = Muted)
+            counts.forEach { (source, count) ->
+                UsageBar(source, count.countLabel("sound"), count.toFloat() / sounds.size)
+            }
+            SettingsAction(Icons.Outlined.Download, "Import sounds & view history",
+                "Add files or check past imports", accent, onClick = openImports)
+
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             SectionLabel("Notifications")
-            GlassCard(
-                modifier = Modifier.fillMaxWidth().clickable {
+            SettingsAction(Icons.Outlined.Notifications, "Import notifications",
+                "Manage progress and playback alerts", accent) {
                     if (
                         app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
                         android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -526,76 +522,53 @@ internal fun SettingsPage(
                     } else {
                         onRequestNotifications()
                     }
-                },
-                radius = 22.dp,
-                accent = accent,
-            ) {
-                ListItem(
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    leadingContent = { IconBadge(Icons.Rounded.Notifications, accent) },
-                    headlineContent = { Text("Import notifications") },
-                    supportingContent = { Text("Manage progress and playback alerts", color = Muted, fontSize = 12.sp) },
-                    trailingContent = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) },
-                )
             }
         }
-
         }
         if (page == "Storage & backup") {
-
-        GlassCard(Modifier.fillMaxWidth(), radius = 22.dp, accent = accent) {
-            Column(Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "${sounds.size.countLabel("sound")} · ${formatSize(sounds.sumOf { it.size })}",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                        )
-                        Text(
-                            "Temp cache: ${formatSize(cacheBytes)}" +
-                                if (cacheMessage.isNotBlank()) " · $cacheMessage" else "",
-                            color = Muted,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                    }
-                    QuietButton(
-                        onClick = {
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    File(app.cacheDir, "exports").deleteRecursively()
-                                    File(app.cacheDir, "waveforms").deleteRecursively()
-                                }
-                                cacheBytes = 0L
-                                cacheMessage = "Cleared"
-                            }
-                        },
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    ) {
-                        Text("Clear cache", fontSize = 12.sp)
-                    }
+            LaunchedEffect(refresh) {
+                val sizes = withContext(Dispatchers.IO) {
+                    Triple(app.filesDir.totalSpace, app.filesDir.usableSpace,
+                        dirSize(File(app.cacheDir, "exports")) + dirSize(File(app.cacheDir, "waveforms")))
                 }
-                Text("Free on device · ${formatSize(freeBytes)}", color = Muted, fontSize = 13.sp)
-                Text("Clearing the cache removes temporary exports and waveform previews. Your saved sounds stay in the library.",
-                    color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
-                BackupPanel(app) { player?.clearMediaItems() }
+                totalBytes = sizes.first
+                freeBytes = sizes.second
+                cacheBytes = sizes.third
             }
-        }
-
+            SectionLabel("Device storage")
+            UsageBar(if (totalBytes > 0) "${storageSize(freeBytes)} free" else "Checking space…",
+                if (totalBytes > 0) "${storageSize(totalBytes)} total" else "",
+                if (totalBytes > 0) 1f - freeBytes.toFloat() / totalBytes else 0f)
+            Text("${sounds.size.countLabel("sound")} · ${storageSize(remember(sounds) { sounds.sumOf { it.size } })} in your library",
+                color = Muted, fontSize = 14.sp)
+            SettingsAction(Icons.Outlined.CleaningServices, "Clear cache",
+                "${storageSize(cacheBytes)} of temporary exports and waveforms", accent, enabled = !clearing) {
+                clearing = true
+                scope.launch {
+                    try {
+                        val cleared = withContext(Dispatchers.IO) {
+                            listOf("exports", "waveforms").map { File(app.cacheDir, it).deleteRecursively() }.all { it }
+                        }
+                        cacheMessage = if (cleared) "Cache cleared" else "Some files could not be removed"
+                        refresh++
+                    } finally { clearing = false }
+                }
+            }
+            Text(cacheMessage.ifEmpty { "Clearing the cache keeps your saved sounds." }, color = Muted, fontSize = 13.sp)
+            BackupPanel(app) { player?.clearMediaItems() }
         }
         if (page == "About Sonicove") {
             Column(Modifier.fillMaxWidth().padding(vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                androidx.compose.foundation.Image(
-                    androidx.compose.ui.res.painterResource(com.tronix.app.R.drawable.tronix_icon),
-                    null, Modifier.size(76.dp).clip(RoundedCornerShape(21.dp)))
-                Text("Sonicove 0.9.9", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("Offline sound library", color = Muted, fontSize = 13.sp)
+                AboutMark(accent, motion, prefs.ambientGlow && !prefs.amoled)
+                Text("Sonicove", fontFamily = TronixHeadlineFont, fontSize = 29.sp, fontWeight = FontWeight.Bold)
+                Text("Version 1.0.0", color = accent, fontSize = 14.sp)
             }
         SectionLabel("What’s new")
         for ((version, notes) in listOf(
+            "1.0.0" to "Settings adapts to your artwork. Compare glass finishes, preview the glow and see your equalizer curve. Explore your listening history and manage storage and backups.",
+            "1.0.0 RC2" to "Settings now follows your artwork colors. See your equalizer curve as you adjust it, compare glass finishes and explore your most played sounds.",
+            "1.0.0 RC1" to "A more fluid player, two distinct glass finishes, simpler settings and search that stays where you open it.",
             "0.9.9" to "The navigation bar slides fully off the screen when it hides, without popping. Effects keeps speed, pitch and the sleep timer, while crossfade and the equalizer are in Settings. Pulling up the mini-player follows your finger all the way, and its cover stays put when you swipe between tracks. Now Playing opens more smoothly, and Artwork corners shows a preview and applies to more covers.",
             "0.9.1" to "One glass style across every screen, simpler imports and an editor that matches the player. Fixes deleted sounds coming back and choosing playlist covers. Backups now keep your settings and covers.",
             "0.9.0" to "Refined Liquid and Frosted Glass, smoother navigation, more fluid artwork and player transitions, and better layouts on smaller screens.",
@@ -611,12 +584,15 @@ internal fun SettingsPage(
             "0.6.1" to "Tronix became Sonicove with a new wave and sun icon.",
             "0.6.0" to "Animated ambient glow and more ways to customize Home and playback.",
         )) {
-            var expanded by rememberSaveable(version) { mutableStateOf(version == "0.9.9") }
-            GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(16.dp)) {
+            var expanded by rememberSaveable(version) { mutableStateOf(version == "1.0.0") }
+            HorizontalDivider(color = Color.White.copy(.09f))
+            SettingsSection(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(version, Modifier.weight(1f), color = accent, fontWeight = FontWeight.Bold)
-                        Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+                        val angle = animateFloatAsState(if (expanded) 180f else 0f,
+                            if (motion) tween(200) else snap(), label = "Release notes")
+                        Icon(Icons.Rounded.ExpandMore, null, Modifier.graphicsLayer { rotationZ = angle.value })
                     }
                     AnimatedVisibility(expanded,
                         enter = if (motion) expandVertically(tween(200)) + fadeIn() else EnterTransition.None,
@@ -634,16 +610,15 @@ internal fun SettingsPage(
 }
 
 @Composable
-private fun SectionLabel(text: String) {
-    Box(Modifier.padding(start = 6.dp, top = 4.dp)) {
-        Label(text)
-    }
+internal fun SectionLabel(text: String) {
+    Text(text, Modifier.padding(top = 10.dp), fontFamily = TronixHeadlineFont,
+        fontWeight = FontWeight.SemiBold, fontSize = 19.sp)
 }
 
 @Composable
 private fun SettingsDivider() {
     HorizontalDivider(
-        Modifier.padding(horizontal = 16.dp),
+        Modifier.padding(start = 40.dp),
         thickness = Dp.Hairline,
         color = Color.White.copy(alpha = .07f),
     )
@@ -652,10 +627,10 @@ private fun SettingsDivider() {
 @Composable
 private fun IconBadge(icon: ImageVector, accent: Color) {
     Box(
-        Modifier.size(36.dp).background(accent.copy(alpha = .16f), CircleShape),
+        Modifier.size(28.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, null, tint = accent, modifier = Modifier.size(18.dp))
+        Icon(icon, null, tint = accent, modifier = Modifier.size(21.dp))
     }
 }
 
@@ -670,22 +645,26 @@ private fun ToggleRow(
     enabled: Boolean = true,
 ) {
     val tick = rememberTick()
-    val iconColor by androidx.compose.animation.animateColorAsState(
-        if (enabled && checked) accent else Muted, if (LocalMotion.current) tween(210) else snap(),
+    val touch = remember { MutableInteractionSource() }
+    val pressed by touch.collectIsPressedAsState()
+    val squeeze = animateFloatAsState(if (pressed) .91f else 1f,
+        if (LocalMotion.current) spring(.76f, 690f) else snap(), label = "Switch press")
+    val ink by androidx.compose.animation.animateColorAsState(
+        if (enabled && checked) accent else Muted, if (LocalMotion.current) tween(180) else snap(),
         label = "Setting icon")
-    val scale by animateFloatAsState(if (checked) 1f else .91f,
-        if (LocalMotion.current) spring(dampingRatio = .56f, stiffness = 520f) else snap(), label = "Switch")
-    ListItem(
-        modifier = Modifier.toggleable(checked, enabled = enabled, role = androidx.compose.ui.semantics.Role.Switch) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 70.dp)
+        .clip(RoundedCornerShape(14.dp))
+        .toggleable(checked, interactionSource = touch, indication = null, enabled = enabled, role = androidx.compose.ui.semantics.Role.Switch) {
             tick()
             onCheckedChange(it)
-        },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        leadingContent = { Box(Modifier.graphicsLayer { scaleX = scale; scaleY = scale }) { IconBadge(icon, iconColor) } },
-        headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
-        supportingContent = { Text(subtitle, color = Muted, fontSize = 12.sp) },
-        trailingContent = { GlassSwitch(checked, enabled) },
-    )
+        }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(21.dp), tint = ink)
+        Column(Modifier.weight(1f).padding(start = 19.dp, end = 14.dp)) {
+            Text(title, fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 21.sp)
+            Text(subtitle, color = Color.White.copy(.68f), fontSize = 14.sp, lineHeight = 18.sp)
+        }
+        Box(Modifier.graphicsLayer { scaleX = squeeze.value; scaleY = scaleX }) { GlassSwitch(checked, enabled) }
+    }
 }
 
 private fun dirSize(dir: File): Long {
@@ -695,22 +674,64 @@ private fun dirSize(dir: File): Long {
 
 @Composable
 internal fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    GlassCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+    SettingsSection(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }
 
 @Composable
-private fun AppearanceSample(prefs: TronixPrefs, accent: Color, motion: Boolean) {
-    val height = miniPlayerHeight(prefs, LocalDensity.current.fontScale)
-    GlassSurface(Modifier.fillMaxWidth().height(height)
-        .clearAndSetSemantics { contentDescription = "Mini-player appearance preview" },
-        height / 2, accent, if (prefs.amoled) Color.Black else Obsidian,
-        playerSurface = true, motion = motion) {
-        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            MiniContent(null, false, .38f, accent, motion, remember { mutableFloatStateOf(0f) }, 1,
-                showArtwork = true)
+private fun SettingsSection(modifier: Modifier, content: @Composable BoxScope.() -> Unit) {
+    Box(modifier, content = content)
+}
+
+@Composable
+private fun AppearanceSample(prefs: TronixPrefs, accent: Color, motion: Boolean, current: Sound?, glowDemo: Boolean) {
+    val appearance = LocalAppearance.current
+    val alternate = if (prefs.glassStyle == GlassStyle.Liquid) GlassStyle.Frosted else GlassStyle.Liquid
+    var comparing by remember { mutableStateOf(false) }
+    val finish = if (comparing) alternate else prefs.glassStyle
+    val radius = androidx.compose.animation.core.animateDpAsState(
+        prefs.coverStyle.rowRadius.dp, if (motion) tween(220) else snap(), label = "Preview corners")
+    val companion = LocalCompanionColor.current.value
+    val detail = LocalDetailColor.current.value
+    val press = animateFloatAsState(if (comparing) .975f else 1f,
+        if (motion) spring(.8f, 610f) else snap(), label = "Compare glass")
+    Box(Modifier.fillMaxWidth().graphicsLayer { scaleX = press.value; scaleY = scaleX }
+        .clip(RoundedCornerShape(24.dp))
+        .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(
+            companion.copy(.85f), Panel, detail.copy(.78f), accent.copy(.82f))))
+        .pointerInput(Unit) {
+            detectTapGestures(onPress = {
+                kotlinx.coroutines.coroutineScope {
+                    val hold = launch { delay(300); comparing = true }
+                    try { tryAwaitRelease() } finally { hold.cancel(); comparing = false }
+                }
+            })
+        }
+        ) {
+        val artwork = LocalArtwork.current
+        val diffuse = if (finish == GlassStyle.Frosted) artwork?.frost else artwork?.backdrop
+        Crossfade(diffuse, Modifier.matchParentSize(), if (motion) tween(240) else snap(), label = "Sample diffusion") { bitmap ->
+            if (bitmap != null) androidx.compose.foundation.Image(bitmap, null,
+                Modifier.fillMaxSize().graphicsLayer { alpha = .78f; scaleX = 1.15f; scaleY = 1.15f },
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        }
+        CompositionLocalProvider(LocalAppearance provides appearance.copy(glassStyle = finish)) {
+            GlassSurface(Modifier.fillMaxWidth(), 24.dp, accent,
+                if (prefs.amoled) Color.Black else Obsidian, playerSurface = true, motion = motion) {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ArtworkImage(LocalArtwork.current?.image, radius.value, Modifier.size(54.dp))
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(current?.title ?: "Sonicove", fontFamily = TronixHeadlineFont,
+                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (comparing) finish.label else "Hold to compare", color = Color.White.copy(.8f),
+                            fontSize = 12.sp)
+                    }
+                    val moving = motion && (!glowDemo || (prefs.ambientGlow && prefs.drift && !prefs.amoled))
+                    PreviewWave(accent, moving, glowDemo)
+                }
+            }
         }
     }
 }

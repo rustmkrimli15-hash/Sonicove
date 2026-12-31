@@ -55,8 +55,7 @@ internal fun MediaRow(
     val shape = RoundedCornerShape(18.dp)
     Row(
         modifier.fillMaxWidth().clip(shape)
-            .background(if (active) accent.copy(.14f) else Color.Transparent)
-            .then(if (active) Modifier.border(Dp.Hairline, accent.copy(.28f), shape) else Modifier)
+            .background(if (active) accent.copy(.09f) else Color.Transparent)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(start = if (leading == null) 8.dp else 0.dp, end = 2.dp,
                 top = verticalPadding, bottom = verticalPadding),
@@ -156,19 +155,14 @@ internal fun SelectMark(checked: Boolean, enabled: Boolean = true) {
 /** A thin line with light on the filled part. Two-way controls fill from their neutral point. */
 @Composable
 internal fun GlassTrack(from: Float, to: Float, tint: Color, origin: Float = 0f) {
-    val lit = LocalAppearance.current.run { ambientGlow && !amoled }
     Canvas(Modifier.fillMaxWidth().height(18.dp)) {
         fun x(f: Float) = size.width * if (layoutDirection == LayoutDirection.Rtl) 1f - f else f
-        val stroke = 3.5.dp.toPx()
+        val stroke = 3.dp.toPx()
         drawLine(Color.White.copy(.13f), Offset(0f, center.y), Offset(size.width, center.y), stroke, StrokeCap.Round)
         if (origin > 0f) drawCircle(Color.White.copy(.34f), 3.dp.toPx(), Offset(x(origin), center.y))
         if (to - from > .001f) {
             val start = Offset(x(from), center.y)
             val end = Offset(x(to), center.y)
-            if (lit) {
-                drawLine(tint.copy(.09f), start, end, 15.dp.toPx(), StrokeCap.Round)
-                drawLine(tint.copy(.16f), start, end, 9.dp.toPx(), StrokeCap.Round)
-            }
             drawLine(tint, start, end, stroke, StrokeCap.Round)
         }
     }
@@ -178,7 +172,7 @@ internal fun GlassTrack(from: Float, to: Float, tint: Color, origin: Float = 0f)
 internal fun GlassGrip(source: MutableInteractionSource, tint: Color) {
     val dragging by source.collectIsDraggedAsState()
     val pressed by source.collectIsPressedAsState()
-    val scale = animateFloatAsState(if (pressed || dragging) 1.24f else 1f,
+    val scale = animateFloatAsState(if (pressed || dragging) 1.16f else 1f,
         if (LocalMotion.current) spring(.72f, 620f) else snap(), label = "Slider grip")
     Box(Modifier.size(18.dp).graphicsLayer { scaleX = scale.value; scaleY = scaleX }
         .background(lerp(tint, Color.White, .35f), CircleShape).border(1.dp, Color.White.copy(.6f), CircleShape))

@@ -1,5 +1,27 @@
 # Changes
 
+## Sonicove 1.0.0
+
+- Settings follows your artwork palette. Swipe back on supported Android devices, preview glow motion and hold the player sample to compare glass finishes.
+- Liquid Glass shows more of the content underneath. Frosted Glass softens it with a quieter tint. Compact layouts leave more space for track titles.
+- Playback shows the five equalizer bands as you adjust them. Library shows listening totals and ranked tracks.
+- View usage by import source, check device storage and reach local backup and restore from the redesigned settings pages.
+- Pull the mini-player into Now Playing, reverse the gesture to cancel and use Library search without moving the search field.
+
+## Sonicove 1.0.0 RC2
+
+- Settings picks up colors from the player. Try a glass finish in the animated preview, then hold it to compare the other finish.
+- Playback shows how the five equalizer bands change as you drag a slider or choose a preset.
+- Library shows the collection size, liked sounds, total duration and most played tracks with their covers.
+- Refined page transitions, selection highlights, touch feedback and the fade behind the mini-player.
+
+## Sonicove 1.0.0 RC1
+
+- Pull up the mini-player to follow the artwork into Now Playing. The track stays readable midway through the gesture. Reverse a pull before releasing to cancel it.
+- Search inside Library stays at the top. Quick search expands from the dock and keeps the mini-player hidden until you leave search. Empty results no longer overlap the previous list.
+- Liquid Glass has a clearer rim and reacts to touch. Frosted Glass diffuses more of the background. Hold the artwork preview in Appearance to compare the two without changing your choice.
+- Refines page transitions, simplifies Settings and the player controls, and gives playlists more space on Home.
+
 ## Sonicove 0.9.9 preview
 
 - The navigation bar still hides while you scroll down, but now slides fully off the screen and fades out. Its last strip no longer pops in and out at the bottom, and the picture in its glass is no longer cut off on the way.

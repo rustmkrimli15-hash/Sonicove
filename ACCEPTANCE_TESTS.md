@@ -1,5 +1,26 @@
 # Acceptance tests
 
+## Sonicove 1.0.0
+
+- All 13 JVM tests and all 29 Android 15 x86_64 debug instrumentation tests passed in one run per suite. The Android run covered local soundtrack preservation, repeat and A–B preview, search, playlist selection, Settings navigation, both glass styles and native extractor startup. No live TikTok import was attempted. Tests now wait for the displayed trim range and refresh stale accessibility nodes while navigating.
+- Release lint passed. Debug lint reported 0 errors and 26 warnings. The optimized APK is version 1.0.0 (26) with ARM64 and x86_64 libraries. ZIP integrity and signature checks passed. The permissions and signing certificate match the published 0.9.9 preview. Installed 1.0.0 over 0.9.9 and opened MainActivity on the Android 15 emulator.
+- Reviewed all six Settings sections in the optimized APK using a synthetic library, including both glass styles at 55% transparency, the pinned preview while scrolling, the equalizer and the storage and restore actions. Checked 320 × 640 at 130% text size. A separate debug run showed the glow speed control appearing after enabling Animated glow.
+- Android flagged 41 of 127 frames during an initial secondary-page sample. With an empty library and six open/back cycles through Appearance, Playback and Library, RC2 recorded 77 of 233 janky frames and 1.0.0 recorded 36 of 295. A further 1.0.0 sample with the mini-player recorded 31 of 322. These are short emulator samples with varying host load, not a controlled phone benchmark. Physical-device timing, predictive back cancellation on a phone and older Android versions remain unverified.
+
+## Sonicove 1.0.0 RC2
+
+- All 13 JVM tests passed. Android lint reported 0 errors and 37 warnings. Verified the optimized local APK as 1.0.0-rc2 (25), with ARM64 and x86_64 libraries, intact ZIP and the RC1 signing certificate.
+- Android 15 x86_64 debug instrumentation passed 25 of 29 on the first run. Playlist selection, Quick Search and the effects/sleep timer check passed in isolation. The A–B preview test timed out twice with the full 45-second range displayed. It passed after adding an assertion that waits for the requested 0.500–1.900 second range before starting the loop. Playback code was unchanged. No clean single run of all 29 was established. Native extractor startup passed, live TikTok import was not attempted.
+- Reviewed the menu, all six destinations, both glass styles, Bass and Voice curves and ranked play counts in the optimized APK using a synthetic library. Debug checks also covered Appearance tabs and 320 × 640 at 130% font scale. The optimized emulator recorded 12 of 114 janky frames on the secondary pages and 19 of 291 over six open/back cycles through Appearance, Playback and Library. These samples are not physical device benchmarks. No S25 Ultra or older Android testing.
+
+## Sonicove 1.0.0 RC1
+
+- All 29 Android 15 x86_64 debug checks passed across runs. The first group covered 12 foundation tests including native extractor startup. A separate run passed all 14 UI tests, both repeat tests and the theme test. Earlier attempts included emulator shutdowns, intermittent queue, timing and stale accessibility results, and an outdated uppercase Equalizer assertion. The final run used the revised drag handle and refreshed screen bounds, with the assertion matching the redesigned heading.
+
+- All 13 JVM tests passed. Android lint reported 0 errors and 37 warnings. The optimized local APK identifies as 1.0.0-rc1 (24), contains ARM64 and x86_64 libraries, passes ZIP and signature verification and matches the 0.9.1 preview signing certificate.
+- Reviewed the redesigned Settings index, all six destinations and the four Appearance tabs on Android 15. Also checked a compact 320 × 640 viewport with enlarged text. On the optimized APK with a synthetic 12-track library, checked Home, playback, long-title expansion, Settings, both glass choices, Library search and dock search. No crash appeared in the crash log during these checks.
+- For two player open/back cycles per style on the Android 15 x86_64 emulator, Android flagged 10 of 131 frames with Frosted Glass and 6 of 89 with Liquid Glass as janky. These short samples show occasional missed frames and cannot predict S25 Ultra performance. No physical phone, older Android version or live TikTok import was tested.
+
 ## Sonicove 0.9.9 preview
 
 - All 13 JVM tests passed. Android lint reported 0 errors and 37 warnings, the same count as 0.9.1. Verified the optimized APK as 0.9.9 (23), with ARM64 and x86_64 libraries, an intact ZIP, the same permissions and the same signing certificate as 0.9.1.
