@@ -42,6 +42,11 @@ private val covers = object : LruCache<CoverKey, Bitmap>(8 * 1024 * 1024) {
     override fun sizeOf(key: CoverKey, value: Bitmap) = value.allocationByteCount
 }
 
+private data class CoverLight(val tint: Color, val companion: Color, val detail: Color,
+    val backdrop: ImageBitmap, val frost: ImageBitmap)
+
+private val lights = LruCache<CoverKey, CoverLight>(12)
+
 /** Kept above both player layouts so a gesture never starts an artwork load. */
 @Composable
 internal fun rememberPlayerArtwork(sound: Sound?): PlayerArtwork? {
@@ -51,18 +56,25 @@ internal fun rememberPlayerArtwork(sound: Sound?): PlayerArtwork? {
     val path = sound?.art
     val artwork by produceState<PlayerArtwork?>(null, sound?.id, path, pixels) {
         value = if (path == null) null else withContext(Dispatchers.IO) {
-            decodeCover(File(context.filesDir, path), pixels)?.let { bitmap ->
-                val backdrop = softBackdrop(bitmap, 56, 2)
-                val (primary, companion, detail) = artworkPalette(bitmap)
-                PlayerArtwork(bitmap.asImageBitmap(), primary, companion, detail, backdrop, softBackdrop(bitmap, 18, 4))
+            val file = File(context.filesDir, path)
+            val key = CoverKey(file.path, file.lastModified(), file.length(), pixels)
+            decodeCover(file, pixels, key)?.let { bitmap ->
+                val light = lights.get(key) ?: run {
+                    val (primary, companion, detail) = artworkPalette(bitmap)
+                    CoverLight(primary, companion, detail, softBackdrop(bitmap, 56, 2), softBackdrop(bitmap, 18, 4))
+                        .also { lights.put(key, it) }
+                }
+                PlayerArtwork(bitmap.asImageBitmap(), light.tint, light.companion, light.detail, light.backdrop, light.frost)
             }
         }
     }
     return artwork
 }
 
-internal fun decodeCover(file: File, pixels: Int): Bitmap? {
-    val key = CoverKey(file.path, file.lastModified(), file.length(), pixels)
+internal fun decodeCover(file: File, pixels: Int): Bitmap? =
+    decodeCover(file, pixels, CoverKey(file.path, file.lastModified(), file.length(), pixels))
+
+private fun decodeCover(file: File, pixels: Int, key: CoverKey): Bitmap? {
     covers.get(key)?.let { return it }
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, bounds)

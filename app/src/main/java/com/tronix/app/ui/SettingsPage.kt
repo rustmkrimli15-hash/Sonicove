@@ -141,7 +141,7 @@ internal fun SettingsPage(
                 Triple(Icons.Outlined.LibraryMusic, "Library", "Sorting and listening history"),
                 Triple(Icons.Outlined.Download, "Downloads & imports", "Saved sounds and notifications"),
                 Triple(Icons.Outlined.Storage, "Storage & backup", "Cache, backup and restore"),
-                Triple(Icons.Outlined.Info, "About Sonicove", "1.0.2 · What’s new"),
+                Triple(Icons.Outlined.Info, "About Sonicove", "1.0.3 · What’s new"),
             )
             val colors = listOf(accent, LocalCompanionColor.current.value, LocalDetailColor.current.value)
             Column {
@@ -501,10 +501,11 @@ internal fun SettingsPage(
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 AboutMark(accent, motion, prefs.ambientGlow && !prefs.amoled)
                 Text("Sonicove", fontFamily = TronixHeadlineFont, fontSize = 29.sp, fontWeight = FontWeight.Bold)
-                Text("Version 1.0.2", color = accent, fontSize = 14.sp)
+                Text("Version 1.0.3", color = accent, fontSize = 14.sp)
             }
         SectionLabel("What’s new")
         SettingsGroup { for ((version, notes) in listOf(
+            "1.0.3" to "Liquid Glass follows the shape of the dock. Play next respects shuffle, and reopening the app restores your place even with repeated tracks. Drag up while scrubbing for finer control.",
             "1.0.2" to "Settings is back to plain rows without cards, and its icons pick up more colors from your artwork. AMOLED black is now a switch above the background colors.",
             "1.0.1" to "Pick your own three colors for the app, or one of eight new backgrounds. Equalizer presets can be deleted and the sleep timer shows the length you chose.",
             "1.0.0" to "Settings adapts to your artwork. Compare glass finishes, preview the glow and see your equalizer curve. Pull up the mini-player to open Now Playing, and search inside Library without losing your place.",
@@ -523,8 +524,8 @@ internal fun SettingsPage(
             "0.6.1" to "Tronix became Sonicove with a new wave and sun icon.",
             "0.6.0" to "Animated ambient glow and more ways to customize Home and playback.",
         )) {
-            var expanded by rememberSaveable(version) { mutableStateOf(version == "1.0.2") }
-            if (version != "1.0.2") HorizontalDivider(color = Color.White.copy(.09f))
+            var expanded by rememberSaveable(version) { mutableStateOf(version == "1.0.3") }
+            if (version != "1.0.3") HorizontalDivider(color = Color.White.copy(.09f))
             Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(version, Modifier.weight(1f), color = accent, fontWeight = FontWeight.Bold)

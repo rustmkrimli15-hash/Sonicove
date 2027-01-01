@@ -1,5 +1,13 @@
 # Acceptance tests
 
+## Sonicove 1.0.3
+
+- All 13 JVM tests passed. Android lint reported 0 errors and 39 warnings. All 38 Android 15 x86_64 debug instrumentation checks passed in one round, split across two emulators (26 and 12), including local soundtrack preservation, backup and native extractor startup. No live TikTok import was attempted.
+- Earlier full rounds had failures in the checks. The precise scrub check read a cached position from before the move. The Settings tab check looked for the closed page without waiting. Once, the plain rows check sampled the glass selector below its title. The brightness matched that selector, which points to a page that was still scrolling, but the failure did not recur in later runs. All three now wait for a settled screen. The plain rows check still fails when a card is put behind the rows.
+- By hand in a debug build: two Play next sounds landed under Up next with shuffle on. After a forced stop, the queue order and the second copy of a repeated track were restored. Dragging 220 px at one-tenth speed moved a 90 second track by 2.0 seconds. Compared the glass with 1.0.2 over a high-contrast cover.
+- The optimized APK is 1.0.3 (29) with ARM64 and x86_64 libraries, an intact ZIP, and the same permissions and signing certificate as 1.0.2. Installed it over 1.0.2 with three imported sounds. The library, current track and position were kept, and Home, Now Playing, precise scrubbing and Settings opened without a crash.
+- Frame timing was not measured again on the final build. Physical phones, the Android 12 glass, older Android versions and large text were not checked for the final build.
+
 ## Sonicove 1.0.2
 
 - All 13 JVM tests passed. Android lint reported 0 errors and 39 warnings. All 38 Android 15 x86_64 debug instrumentation checks passed in one run on the released source, including local soundtrack preservation, backup and native extractor startup. No live TikTok import was attempted.

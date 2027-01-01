@@ -1,5 +1,14 @@
 # Changes
 
+## Sonicove 1.0.3
+
+- Liquid Glass bends the backdrop gradually around each control on Android 13 and later. Android 12 uses a continuous blur. Both remove the sharp band inside the mini-player and navigation bar. More of the list stays visible above the dock.
+- Play next and Add to queue follow the shuffled playback order. Sonicove remembers that order and the exact copy of a repeated track when reopening the app.
+- Start dragging along the waveform and slide up for one-tenth speed scrubbing. A timestamp shows the exact position. Release to seek.
+- Refined the player transition, artwork scaling, color changes, track swipes and play/pause animation. Recent covers reuse their palette and blurred images.
+- Compact layouts give titles more room and adapt color rows to the label widths. Creating a playlist from Playlists opens it immediately.
+- Local imports show filenames while queued and processing.
+
 ## Sonicove 1.0.2
 
 - Settings is back to the plain rows, thin lines and headings of 1.0.0. The cards added in 1.0.1 are gone from the main list and every page inside it, and from the sleep timer in Effects.

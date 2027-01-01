@@ -205,7 +205,7 @@ internal fun PlayerChrome(
     val scrollBars = remember(basePage, canHide, threshold) { DockScroll(threshold) { hidden = it } }
     val restoreDock: () -> Unit = remember(scrollBars) { { hidden = false } }
     val hide by animateFloatAsState(if (canHide && hidden) 1f else 0f,
-        if (motion) tween(if (frosted) 330 else 290, easing = FastOutSlowInEasing) else snap(), label = "Dock scroll")
+        if (motion) tween(if (frosted) 300 else 260, easing = FastOutSlowInEasing) else snap(), label = "Dock scroll")
     val navShift = (navHeight + bottomGap) * hide
     val overlay = nav && !searching && android.os.Build.VERSION.SDK_INT >= 31
     // Smooth live elapsed position & progress for the floating mini-player.
@@ -238,13 +238,13 @@ internal fun PlayerChrome(
             val height = maxHeight
             // Reserve the transport first. In landscape the action dock sits below the cover.
             val wide = width > height && width >= 560.dp
-            val compact = height < 670.dp || width < 350.dp
+            val compact = height < 670.dp || width < 350.dp || (fontScale > 1.15f && height < 740.dp)
             val artColumn = if (wide) minOf(width * .44f, width - 310.dp) else width
-            val controlsHeight = (if (compact) 332.dp else 379.dp) + (90f * fontScale).dp
+            val controlsHeight = (if (compact) 310.dp else 379.dp) + (90f * fontScale).dp
             val cover = if (wide) minOf(artColumn - 48.dp, height - 160.dp, 396.dp).coerceAtLeast(60.dp)
                 else minOf(width - 56.dp, height - controlsHeight, 392.dp).coerceAtLeast(76.dp)
             val artTop = if (wide) PlayerHeader + ((height - PlayerHeader - 76.dp - cover) / 2).coerceAtLeast(10.dp)
-                else ArtworkTop
+                else if (compact) PlayerHeader + 10.dp else ArtworkTop
             val miniBottom = (height - bottomGap - if (nav) navHeight + bottomGap - navShift else 0.dp)
                 .coerceAtLeast(0.dp)
             val miniTop = (miniBottom - miniHeight).coerceAtLeast(0.dp)
@@ -287,7 +287,7 @@ internal fun PlayerChrome(
                         if (expanded && expansion.value < .45f && pageStage < PLAYER_STAGES) repeat(2) { withFrameNanos { } }
                         expansion.animateTo(
                             target,
-                            spring(dampingRatio = if (frosted) .96f else .87f, stiffness = if (frosted) 330f else 365f, visibilityThreshold = .001f),
+                            spring(dampingRatio = if (frosted) .96f else .94f, stiffness = if (frosted) 365f else 415f, visibilityThreshold = .001f),
                             initialVelocity = velocity,
                         )
                     } else expansion.snapTo(target)
@@ -335,9 +335,9 @@ internal fun PlayerChrome(
             val animatedX = lerp(miniCoverX + MiniCover / 2, coverX + cover / 2, across) - animatedSize / 2
             val animatedY = lerp(miniCoverY, coverY, progress)
             val miniOffsetPx = with(density) { (22.dp * (1f - miniAppear)).toPx() }
-            val artworkPauseScale by animateFloatAsState(
+            val artworkPauseScale = animateFloatAsState(
                 targetValue = if (!motion || !expanded || playing || progress < .92f) 1f else .95f,
-                animationSpec = if (motion) spring(dampingRatio = .78f, stiffness = 320f) else snap(),
+                animationSpec = if (motion) spring(dampingRatio = .86f, stiffness = 450f) else snap(),
                 label = "Artwork playback scale",
             )
 
@@ -442,7 +442,7 @@ internal fun PlayerChrome(
                         .pointerInput(controlsEnabled, player) {
                             if (controlsEnabled) run {
                                 var dx = 0f
-                                val threshold = 54.dp.toPx()
+                                val threshold = 46.dp.toPx()
                                 detectHorizontalDragGestures(onDragStart = { dx = 0f },
                                     onDragCancel = { miniDrag.floatValue = 0f },
                                     onDragEnd = {
@@ -518,7 +518,7 @@ internal fun PlayerChrome(
                 Row(
                     Modifier.fillMaxWidth().offset(y = paneTop).height(PlayerHeader)
                         .padding(horizontal = 14.dp).then(inactive)
-                        .graphicsLayer { alpha = phase(.68f, .94f) },
+                        .graphicsLayer { alpha = phase(.48f, .82f) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = close, enabled = expanded) {
@@ -574,7 +574,7 @@ internal fun PlayerChrome(
                             ).graphicsLayer {
                                 alpha = navOpacity
                                 translationY = navSlide.toPx()
-                                val navScale = lerp(1f, .96f, progress)
+                                val navScale = lerp(1f, .96f, phase(0f, .24f))
                                 scaleX = navScale
                                 scaleY = navScale
                             },
@@ -618,7 +618,9 @@ internal fun PlayerChrome(
                                                     releaseSpeed = (v / travel).coerceIn(-4f, 0f)
                                                     returning = lift.floatValue > 0f
                                                 }
-                                            } else if (abs(delta.x) > 42.dp.toPx()) {
+                                            } else if (abs(delta.x) > 42.dp.toPx() ||
+                                                (abs(delta.x) > 18.dp.toPx() &&
+                                                    speed.calculateVelocity().x * kotlin.math.sign(delta.x) > 850.dp.toPx())) {
                                                 direction = if (delta.x < 0) 1 else -1
                                                 if (delta.x < 0) player?.seekToNextMediaItem()
                                                 else player?.seekToPreviousMediaItem()
@@ -675,7 +677,7 @@ internal fun PlayerChrome(
                         modifier = Modifier.size(cover)
                             .graphicsLayer {
                                 alpha = if (!expanded && progress == 0f) miniAppear else enterAlpha()
-                                val scale = (animatedSize / cover) * artworkPauseScale * lerp(1f, breathe?.value ?: 1f, progress)
+                                val scale = (animatedSize / cover) * artworkPauseScale.value * lerp(1f, breathe?.value ?: 1f, progress)
                                 scaleX = scale
                                 scaleY = scale
                                 translationX = (animatedX + (animatedSize - cover) / 2 -
@@ -719,8 +721,8 @@ private fun Modifier.miniMarquee(available: Dp): Modifier {
             drawRect(fade, blendMode = BlendMode.DstIn)
         }
     } else Modifier
-    return then(mask).basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1850,
-        repeatDelayMillis = 2400, velocity = 27.dp).onSizeChanged { width = it.width }
+    return then(mask).basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1600,
+        repeatDelayMillis = 2200, velocity = 24.dp).onSizeChanged { width = it.width }
         .padding(start = 4.dp)
 }
 
@@ -747,13 +749,15 @@ internal fun RowScope.MiniContent(
         BoxWithConstraints(Modifier.weight(1f).padding(start = if (tight) 1.dp else 5.dp).clipToBounds()) {
             val textWidth = maxWidth
             val narrow = textWidth < (86 * LocalDensity.current.fontScale).dp
+            val twoLines = narrow && LocalDensity.current.fontScale <= 1.6f
             val lines: @Composable (Pair<String, String>) -> Unit = { (title, artist) ->
                 Column(Modifier.fillMaxWidth()) {
-                    Text(title, modifier = if (motion && sound != null)
+                    Text(title, modifier = if (motion && sound != null && !twoLines)
                         Modifier.miniMarquee(textWidth) else Modifier.padding(start = 4.dp),
                         fontWeight = FontWeight.Bold, fontFamily = TronixHeadlineFont,
-                        fontSize = if (textWidth < 120.dp) 14.sp else 16.sp, lineHeight = 19.sp,
-                        maxLines = 1, overflow = if (motion) TextOverflow.Clip else TextOverflow.Ellipsis)
+                        fontSize = if (textWidth < 120.dp) 14.sp else 16.sp, lineHeight = 18.sp,
+                        maxLines = if (twoLines) 2 else 1,
+                        overflow = if (motion && !twoLines) TextOverflow.Clip else TextOverflow.Ellipsis)
                     if (artist.isNotBlank() && !narrow) {
                         Spacer(Modifier.height(3.dp))
                         Text(artist, Modifier.padding(start = 4.dp), color = Color.White.copy(.82f), fontSize = 13.sp, lineHeight = 16.sp,
@@ -853,9 +857,13 @@ internal fun GlassSurface(
     val liquid = 1f - frost
     val rim = (1f - expansion) * (.48f + .52f * liquid)
     val phase = LocalGlowPhase.current
-    val border = remember(rim, tint) { Brush.linearGradient(listOf(
-        Color.White.copy(.48f * rim), tint.copy(.28f * rim), Color.White.copy(.09f * rim),
-        tint.copy(.18f * rim), Color.White.copy(.39f * rim))) }
+    val border = remember(rim, tint) { Brush.linearGradient(
+        0f to Color.White.copy(.58f * rim),
+        .18f to tint.copy(.29f * rim),
+        .48f to Color.White.copy(.11f * rim),
+        .79f to tint.copy(.20f * rim),
+        1f to Color.White.copy(.46f * rim),
+    ) }
     val smoked = when {
         playerSurface -> lerp(Color(0xFF141415), tint, .20f * (1f - expansion))
         searchSurface -> lerp(Color(0xFF101012), tint, .32f)
@@ -876,7 +884,7 @@ internal fun GlassSurface(
         .border(1.dp, border, shape)) {
         if (playerSurface) {
             Crossfade(art, Modifier.matchParentSize(),
-                animationSpec = if (motion) tween(390) else snap(), label = "Glass backdrop") { backdrop ->
+                animationSpec = if (motion) tween(450) else snap(), label = "Glass backdrop") { backdrop ->
                 if (backdrop != null) Image(backdrop, null, Modifier.fillMaxSize().graphicsLayer {
                     val coverAlpha = lerp(.27f + .10f * frost, .83f, expansion)
                     alpha = (transmission * intensity.backdrop * coverAlpha).coerceAtMost(.82f)
@@ -1199,12 +1207,12 @@ internal fun PlayPauseButton(
 @Composable
 internal fun AnimatedPlayPauseIcon(playing: Boolean, motion: Boolean, size: Dp) {
     val morph = animateFloatAsState(if (playing) 1f else 0f,
-        if (motion) spring(dampingRatio = .70f, stiffness = 620f) else snap(), label = "Play shape")
+        if (motion) tween(195, easing = FastOutSlowInEasing) else snap(), label = "Play shape")
     val ink = LocalContentColor.current
     val label = if (playing) "Pause" else "Play"
     val shape = remember { Path() }
     Canvas(Modifier.size(size).semantics { contentDescription = label }) {
-        val t = morph.value.coerceIn(0f, 1f)
+        val t = morph.value
         val unit = this.size.width / 24f
         fun part(left: Float, right: Float, top: Float, end: Float, target: Float) {
             val x1 = lerp(left, target, t) * unit

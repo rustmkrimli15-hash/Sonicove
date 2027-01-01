@@ -9,6 +9,7 @@ import androidx.core.os.bundleOf
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -116,8 +117,10 @@ class Playback : MediaSessionService() {
                             base.availableSessionCommands
                                 .buildUpon()
                                 .apply {
-                                    if (controller.packageName == packageName)
+                                    if (controller.packageName == packageName) {
                                         add(SessionCommand(COMMAND_SET_SHUFFLE_ORDER, Bundle.EMPTY))
+                                        add(SessionCommand(COMMAND_ENQUEUE, Bundle.EMPTY))
+                                    }
                                 }
                                 .add(SessionCommand(COMMAND_SET_LOOP, Bundle.EMPTY))
                                 .add(SessionCommand(COMMAND_SET_SKIP_SILENCE, Bundle.EMPTY))
@@ -136,6 +139,13 @@ class Playback : MediaSessionService() {
                         args: Bundle,
                     ): ListenableFuture<SessionResult> {
                         when (customCommand.customAction) {
+                            COMMAND_ENQUEUE -> {
+                                val binder = args.getBinder("items") ?: return Futures.immediateFuture(
+                                    SessionResult(androidx.media3.session.SessionError.ERROR_BAD_VALUE))
+                                val items = BundleListRetriever.getList(binder).map { MediaItem.fromBundle(it) }
+                                enqueue(items, args.getBoolean("next"))
+                                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                            }
                             COMMAND_SET_SHUFFLE_ORDER -> {
                                 // ExoPlayer randomizes inserted items, including those restored by Undo.
                                 // Accept only a complete permutation of the current timeline.
@@ -144,8 +154,7 @@ class Playback : MediaSessionService() {
                                     order.any { it !in order.indices } || order.toSet().size != order.size) {
                                     return Futures.immediateFuture(SessionResult(androidx.media3.session.SessionError.ERROR_BAD_VALUE))
                                 }
-                                player.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(
-                                    order, kotlin.random.Random.nextLong()))
+                                applyOrder(order)
                                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                             }
                             COMMAND_SET_LOOP -> {
@@ -239,18 +248,30 @@ class Playback : MediaSessionService() {
             player.playbackParameters = PlaybackParameters(config[defaultSpeedKey] ?: 1f, 1f)
             player.skipSilenceEnabled = config[skipSilenceKey] ?: false
             val ids = prefs.getString("queue", "").orEmpty().split(',').filter(String::isNotBlank)
-            val entries = ids.mapNotNull { library.get(it) }
-            if (entries.isNotEmpty() && player.mediaItemCount == 0) {
-                val index =
-                    entries
-                        .indexOfFirst { it.id == prefs.getString("current", "") }
-                        .coerceAtLeast(0)
-                val startPos = if (config[resumePositionKey] != false && entries[index].id == prefs.getString("current", "")) prefs.getLong("position", 0L) else 0L
+            // Keep original slots until missing tracks have been removed. Two queue
+            // entries for the same sound can have different successors.
+            val tracks = ids.distinct().associateWith { library.get(it) }
+            val slots = ids.indices.filter { tracks[ids[it]] != null }
+            if (slots.isNotEmpty() && player.mediaItemCount == 0) {
+                val current = prefs.getString("current", "")
+                val savedSlot = prefs.getInt("currentSlot", -1)
+                val slot = if (ids.getOrNull(savedSlot) == current) savedSlot else ids.indexOf(current)
+                val index = slots.indexOf(slot)
+                val startPos = if (index >= 0 && config[resumePositionKey] != false)
+                    prefs.getLong("position", 0L) else 0L
                 player.setMediaItems(
-                    entries.map { it.item(this@Playback) },
-                    index,
+                    slots.map { tracks.getValue(ids[it])!!.item(this@Playback) },
+                    index.coerceAtLeast(0),
                     startPos,
                 )
+                if (player.shuffleModeEnabled) {
+                    val remap = slots.withIndex().associate { it.value to it.index }
+                    val order = prefs.getString("shuffleOrder", "").orEmpty().split(',')
+                        .mapNotNull { it.toIntOrNull()?.let(remap::get) }
+                    if (order.size == slots.size && order.distinct().size == slots.size) {
+                        applyOrder(order.toIntArray())
+                    }
+                }
                 player.prepare()
             }
             restoring = false
@@ -258,6 +279,26 @@ class Playback : MediaSessionService() {
                 delay(5000)
                 if (player.isPlaying) save()
             }
+        }
+    }
+
+    private fun applyOrder(order: IntArray) {
+        player.setShuffleOrder(DefaultShuffleOrder(order, kotlin.random.Random.nextLong()))
+    }
+
+    // Run both changes on the player's thread. Separate controller commands can
+    // reach the service before Media3 has finished inserting the new windows.
+    private fun enqueue(items: List<MediaItem>, next: Boolean) {
+        val count = player.mediaItemCount
+        val current = player.currentMediaItemIndex
+        val insertion = if (next) (current + 1).coerceIn(0, count) else count
+        val order = if (player.shuffleModeEnabled) player.queueOrder() else null
+        player.addMediaItems(insertion, items)
+        if (order != null) {
+            val at = if (next) order.indexOf(current) + 1 else count
+            val updated = order.map { if (it >= insertion) it + items.size else it }.toMutableList()
+            updated.addAll(at, items.indices.map { insertion + it })
+            applyOrder(updated.toIntArray())
         }
     }
 
@@ -322,6 +363,8 @@ class Playback : MediaSessionService() {
             .putInt("loopTotal", loopTotal)
             .putInt("loopRemaining", loopRemaining)
             .putBoolean("shuffle", player.shuffleModeEnabled)
+            .putString("shuffleOrder", if (player.shuffleModeEnabled) player.queueOrder().joinToString(",") else "")
+            .putInt("currentSlot", player.currentMediaItemIndex)
             .putString("current", player.currentMediaItem?.mediaId)
             .putLong("position", player.currentPosition.coerceAtLeast(0))
             .apply()
@@ -339,6 +382,7 @@ class Playback : MediaSessionService() {
     }
 
     companion object {
+        const val COMMAND_ENQUEUE = "com.tronix.app.ENQUEUE"
         const val COMMAND_SET_SHUFFLE_ORDER = "com.tronix.app.SET_SHUFFLE_ORDER"
         const val COMMAND_SET_LOOP = "com.tronix.app.SET_LOOP"
         const val COMMAND_SET_SKIP_SILENCE = "com.tronix.app.SET_SKIP_SILENCE"

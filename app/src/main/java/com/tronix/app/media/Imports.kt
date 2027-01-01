@@ -56,19 +56,20 @@ class Imports(
             scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     ready.await()
-                    library.record(initial)
+                    val document = if (input.startsWith("content://")) describe(Uri.parse(input)) else null
+                    val queued = initial.copy(detail = document?.name.orEmpty())
+                    library.record(queued)
                     lock.withLock {
-                        library.record(initial.copy(status = "Importing"))
+                        library.record(queued.copy(status = "Importing"))
                         val dir = File(temporary, id).apply { check(mkdirs()) }
                         try {
-                            var state = ImportState(id, "Queued")
+                            var state = ImportState(id, "Queued", title = document?.name)
                             val update = { name: String, percent: Int? ->
                                 state = state.copy(stage = name, percent = percent)
                                 active.value = state
                             }
-                            val remote = !input.startsWith("content://")
                             val source =
-                                if (remote) {
+                                if (document == null) {
                                     update("Resolving link", null)
                                     val url = online.resolve(input)
                                     if (!keepBoth)
@@ -86,7 +87,7 @@ class Imports(
                                     }
                                 } else {
                                     update("Copying file", null)
-                                    local(Uri.parse(input), dir, update)
+                                    local(document, dir, update)
                                 }
                             currentCoroutineContext().ensureActive()
                             val sound = persist(source, dir, keepBoth, update)
@@ -159,27 +160,26 @@ class Imports(
         scope.launch { online.cancel(id) }
     }
 
-    private suspend fun local(uri: Uri, dir: File, update: (String, Int?) -> Unit): MediaSource {
+    private data class Document(val uri: Uri, val name: String, val size: Long)
+
+    private fun describe(uri: Uri): Document {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT && !uri.authority.isNullOrBlank()) {
             "Select an audio or video document."
         }
+        val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+        return context.contentResolver.query(uri, columns, null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val name = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            val size = cursor.getColumnIndex(OpenableColumns.SIZE)
+            Document(uri, if (name >= 0) cursor.getString(name).orEmpty() else "",
+                if (size >= 0) cursor.getLong(size) else 0L)
+        } ?: Document(uri, "", 0L)
+    }
+
+    private suspend fun local(document: Document, dir: File, update: (String, Int?) -> Unit): MediaSource {
+        val (uri, displayName, size) = document
+        val name = displayName.ifBlank { "Imported sound" }
         val resolver = context.contentResolver
-        var size = 0L
-        val name =
-            resolver
-                .query(
-                    uri,
-                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-                    null,
-                    null,
-                    null,
-                )
-                ?.use {
-                    if (it.moveToFirst()) {
-                        size = it.getLong(1)
-                        it.getString(0)
-                    } else null
-                } ?: "Imported sound"
         val ext =
             name.substringAfterLast('.', "").lowercase().takeIf {
                 it.matches(Regex("[a-z0-9]{1,8}"))

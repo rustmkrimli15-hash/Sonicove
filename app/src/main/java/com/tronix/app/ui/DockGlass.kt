@@ -11,12 +11,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import android.graphics.RenderEffect
+import android.graphics.RuntimeShader
+import android.os.Build
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.TileMode
+import android.graphics.Shader
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -38,6 +41,29 @@ internal val DockMargin = 12.dp
 internal val NavMargin = 20.dp
 internal val SearchGap = 8.dp
 
+// Work in the coordinates of the downsampled blur. Each capsule is the segment
+// [left, right] at y with radius r. The circle is a zero-length segment.
+private const val LiquidLens = """
+    uniform shader page;
+    uniform float4 mini;
+    uniform float4 tabs;
+    uniform float4 search;
+    uniform float strength;
+
+    float2 bend(float2 p, float4 pill) {
+        float2 delta = p - float2(clamp(p.x, pill.x, pill.y), pill.z);
+        float depth = pill.w - length(delta);
+        if (depth < 0.0) return float2(0.0);
+        float edge = 1.0 - smoothstep(0.0, pill.w * 0.42 + 0.001, depth);
+        return delta * (edge * 0.085);
+    }
+
+    half4 main(float2 p) {
+        float2 offset = bend(p, mini) + bend(p, tabs) + bend(p, search);
+        return page.eval(p - strength * offset);
+    }
+"""
+
 // Only the strips under the floating controls need a blur pass. Record the page
 // once, reuse its display list and keep the controls themselves out of the blur.
 @Composable
@@ -55,34 +81,39 @@ internal fun Modifier.dockBackdrop(
         label = "Dock diffusion")
     val sigma = with(LocalDensity.current) { blur.dp.toPx() }
     // Only soften the backdrop at reduced resolution. Keep the masks and controls pixel sharp.
-    // Frost diffuses a wider area, so a smaller texture preserves its soft edges.
     val sample = .28f
-    val effect = remember(sigma) { BlurEffect(sigma * sample, sigma * sample, TileMode.Clamp) }
+    val diffusion = remember(sigma) {
+        RenderEffect.createBlurEffect(sigma * sample, sigma * sample, Shader.TileMode.CLAMP)
+    }
+    val lens = if (Build.VERSION.SDK_INT >= 33) remember { RuntimeShader(LiquidLens) } else null
     // The page and blur share the safe viewport. A sliding capsule must never
     // sample outside it, especially under the Android gesture indicator.
     return clipToBounds().drawWithCache {
         val masks = Path()
-        val interiors = Path()
         val leaving = Path()
-        val lens = blur < 22f
-        fun capsule(left: Dp, top: Dp, width: Dp, height: Dp) {
-            if (height <= 0.dp || width <= 0.dp || top.toPx() >= size.height) return
-            masks.addRoundRect(RoundRect(left.toPx(), top.toPx(), (left + width).toPx(),
-                (top + height).toPx(), CornerRadius(height.toPx() / 2)))
-            if (lens) {
-                val lip = 5.dp.toPx()
-                interiors.addRoundRect(RoundRect(left.toPx() + lip, top.toPx() + lip,
-                    (left + width).toPx() - lip, (top + height).toPx() - lip,
-                    CornerRadius(height.toPx() / 2 - lip)))
+        val edge = (if (miniHeight > 0.dp) miniTop else navTop).toPx()
+        val top = (edge - sigma * 3).roundToInt().coerceAtLeast(0)
+        fun capsule(name: String, left: Dp, y: Dp, width: Dp, height: Dp) {
+            val visible = height > 0.dp && width > 0.dp && y.toPx() < size.height
+            if (visible) {
+                masks.addRoundRect(RoundRect(left.toPx(), y.toPx(), (left + width).toPx(),
+                    (y + height).toPx(), CornerRadius(height.toPx() / 2)))
+            }
+            if (Build.VERSION.SDK_INT >= 33 && lens != null) {
+                val radius = if (visible) height.toPx() / 2 else 0f
+                val start = left.toPx() + radius
+                val end = maxOf(start, (left + width).toPx() - radius)
+                lens.setFloatUniform(name, start * sample, end * sample,
+                    (y.toPx() + radius - top) * sample, radius * sample)
             }
         }
         val width = size.width.toDp()
-        capsule(DockMargin, miniTop, width - DockMargin * 2, miniHeight)
+        capsule("mini", DockMargin, miniTop, width - DockMargin * 2, miniHeight)
         val rtl = layoutDirection == LayoutDirection.Rtl
         val tabLeft = if (rtl) NavMargin + navHeight + SearchGap else NavMargin
         val searchLeft = if (rtl) NavMargin else width - NavMargin - navHeight
-        capsule(tabLeft, navTop, width - NavMargin * 2 - navHeight - SearchGap, navHeight)
-        capsule(searchLeft, navTop, navHeight, navHeight)
+        capsule("tabs", tabLeft, navTop, width - NavMargin * 2 - navHeight - SearchGap, navHeight)
+        capsule("search", searchLeft, navTop, navHeight, navHeight)
         // The page ends above the gesture area. While the bar crosses that line, dissolve
         // the picture in its glass instead of cutting it off.
         val melt = (hide * 5f).coerceAtMost(1f)
@@ -91,15 +122,16 @@ internal fun Modifier.dockBackdrop(
         val dissolve = Brush.verticalGradient(listOf(ground.copy(0f), ground.copy(.97f)),
             startY = size.height - 44.dp.toPx(), endY = size.height)
         // Dim the gaps between the floating controls without darkening the blurred image.
-        val edge = (if (miniHeight > 0.dp) miniTop else navTop).toPx()
         val fade = Brush.verticalGradient(
-            0f to ground.copy(0f), .32f to ground.copy(.18f), .77f to ground.copy(.93f), 1f to ground.copy(.98f),
-            startY = edge - 62.dp.toPx(), endY = edge + 2.dp.toPx())
-        val top = (edge - sigma * 3)
-            .roundToInt().coerceAtLeast(0)
+            0f to ground.copy(0f), .45f to ground.copy(.12f), .83f to ground.copy(.62f), 1f to ground.copy(.97f),
+            startY = edge - 42.dp.toPx(), endY = edge + 4.dp.toPx())
         val strip = IntSize(kotlin.math.ceil(size.width * sample).toInt().coerceAtLeast(1),
             kotlin.math.ceil((size.height - top) * sample).toInt().coerceAtLeast(1))
-        glass.renderEffect = effect
+        glass.renderEffect = if (Build.VERSION.SDK_INT >= 33 && lens != null && blur < 22f) {
+            lens.setFloatUniform("strength", ((22f - blur) / 15.5f).coerceIn(0f, 1f))
+            val refraction = RenderEffect.createRuntimeShaderEffect(lens, "page")
+            RenderEffect.createChainEffect(refraction, diffusion).asComposeRenderEffect()
+        } else diffusion.asComposeRenderEffect()
         // Keep the transformed reference to the live page until the mask/strip changes.
         // Child invalidations still update the referenced display list.
         var linked = false
@@ -118,15 +150,8 @@ internal fun Modifier.dockBackdrop(
                 drawRect(fade)
             }
             clipPath(masks) {
-                fun backdrop() = translate(top = top.toFloat()) {
+                translate(top = top.toFloat()) {
                     scale(1f / sample, pivot = Offset.Zero) { drawLayer(glass) }
-                }
-                backdrop()
-                // Reuse the same filtered texture. Only the narrow glass lip
-                // magnifies the backdrop, without a second capture or blur.
-                if (lens) clipPath(interiors, ClipOp.Difference) {
-                    val refraction = ((22f - blur) / 15.5f).coerceIn(0f, 1f)
-                    scale(1f + .073f * refraction, pivot = Offset(center.x, (edge + size.height) / 2)) { backdrop() }
                 }
                 // Dissolve the mask as its floating surface lifts out of the dock.
                 if (lift > 0f) drawRect(ground, alpha = lift * .97f)

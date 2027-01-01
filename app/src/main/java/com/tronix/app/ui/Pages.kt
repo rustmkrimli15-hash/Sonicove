@@ -4,7 +4,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.ui.geometry.Offset
@@ -177,6 +180,12 @@ private val playlistGradients = listOf(
 )
 
 @Composable
+private fun playlistCardHeight(short: Boolean): Dp {
+    val labels = with(LocalDensity.current) { 20.sp.toDp() * 2 + 16.sp.toDp() }
+    return if (short) maxOf(92.dp, labels + 28.dp) else maxOf(134.dp, labels + 60.dp)
+}
+
+@Composable
 private fun GradientPlaylistCard(
     title: String,
     subtitle: String,
@@ -195,7 +204,7 @@ private fun GradientPlaylistCard(
         label = "Playlist card press",
     )
     Box(
-        modifier.width(if (short) 160.dp else 176.dp).height(if (short) 92.dp else 134.dp)
+        modifier.width(if (short) 160.dp else 176.dp).height(playlistCardHeight(short))
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -230,13 +239,13 @@ private fun GradientPlaylistCard(
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
                 fontFamily = TronixHeadlineFont, fontSize = if (short) 15.sp else 17.sp, lineHeight = 20.sp,
-                maxLines = if (short) 1 else 2,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 subtitle,
                 color = Color.White.copy(alpha = .82f),
-                fontSize = 11.sp,
+                fontSize = 11.sp, lineHeight = 16.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -339,7 +348,7 @@ internal fun Home(
                     )
                 }
                 item {
-                    Column((if (playlists.isEmpty()) Modifier.fillParentMaxWidth(.39f) else Modifier.width(96.dp)).height(if (short) 92.dp else 134.dp).clip(RoundedCornerShape(18.dp))
+                    Column((if (playlists.isEmpty()) Modifier.fillParentMaxWidth(.39f) else Modifier.width(96.dp)).height(playlistCardHeight(short)).clip(RoundedCornerShape(18.dp))
                         .background(Color.White.copy(.055f)).clickable(onClick = add),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         Icon(Icons.Rounded.Add, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
@@ -843,7 +852,8 @@ private fun ImportRow(
         }
     }
     val title = when {
-        working -> state?.title ?: if (local) "Your file" else "TikTok video"
+        working && local -> attempt.detail.ifBlank { "Local file" }
+        working -> state?.title ?: "TikTok video"
         attempt.status == "Failed" -> "Couldn’t import"
         attempt.status == "Interrupted" -> "Import interrupted"
         attempt.status == "Cancelled" -> "Import cancelled"
@@ -944,6 +954,8 @@ internal fun PlayerPage(
     var position by remember(sound.id, player) { mutableFloatStateOf(player.currentPosition.toFloat()) }
     var scrub by remember(sound.id, player) { mutableStateOf<Float?>(null) }
     val sliderInteraction = remember(sound.id, player) { MutableInteractionSource() }
+    var fineSeek by remember(sound.id) { mutableStateOf(false) }
+    var relativeSeek by remember(sound.id) { mutableStateOf(false) }
     LaunchedEffect(sound.id, player, playing, revision, active) {
         if (active) {
             do {
@@ -952,11 +964,17 @@ internal fun PlayerPage(
             } while (playing)
         } else {
             scrub = null
+            relativeSeek = false
+            fineSeek = false
         }
     }
     LaunchedEffect(sliderInteraction) {
         sliderInteraction.interactions.collect {
-            if (it is DragInteraction.Cancel) scrub = null
+            if (it is DragInteraction.Cancel) {
+                scrub = null
+                fineSeek = false
+                relativeSeek = false
+            }
         }
     }
     var effects by rememberSaveable { mutableStateOf(false) }
@@ -1123,8 +1141,37 @@ internal fun PlayerPage(
                     prefs.ambientGlow && !prefs.amoled, scrub != null)
             Slider(
                 shown,
-                { scrub = it },
-                Modifier.fillMaxWidth().semantics { contentDescription = "Playback position" },
+                { if (!relativeSeek) scrub = it },
+                Modifier.fillMaxWidth()
+                    .semantics { contentDescription = "Playback position" }
+                    .pointerInput(sound.id, active, end) {
+                        if (!active) return@pointerInput
+                        // Let Slider own touch slop, cancellation, keyboard and accessibility.
+                        // After entering fine mode use deltas so returning to the bar never jumps.
+                        awaitEachGesture {
+                            val down = awaitFirstDown(false, PointerEventPass.Initial)
+                            relativeSeek = false
+                            fineSeek = false
+                            while (true) {
+                                val change = awaitPointerEvent(PointerEventPass.Initial).changes
+                                    .firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    // Compose delivers ACTION_CANCEL as a consumed up event.
+                                    // Clear the preview before Slider can commit it on drag end.
+                                    if (change.isConsumed) scrub = null
+                                    break
+                                }
+                                val current = scrub ?: continue
+                                fineSeek = down.position.y - change.position.y > 40.dp.toPx()
+                                if (fineSeek) relativeSeek = true
+                                if (relativeSeek) {
+                                    val dx = change.position.x - change.previousPosition.x
+                                    val rate = if (fineSeek) .1f else 1f
+                                    scrub = (current + dx / size.width * end * rate).coerceIn(0f, end)
+                                }
+                            }
+                        }
+                    },
                 enabled = active,
                 valueRange = 0f..end,
                 interactionSource = sliderInteraction,
@@ -1141,8 +1188,19 @@ internal fun PlayerPage(
                         }
                     }
                     scrub = null
+                    relativeSeek = false
+                    fineSeek = false
                 },
             )
+            if (scrub != null) {
+                Text(
+                    trimTime(shown.toLong()) + if (fineSeek) "  ·  0.1×" else "  ·  Drag up for precision",
+                    modifier = Modifier.align(Alignment.TopCenter).offset(y = (-26).dp)
+                        .background(Color.Black.copy(.88f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    color = Color.White, fontSize = 12.sp, maxLines = 1,
+                )
+            }
             }
             val remainingMs = (sound.duration - shown.toLong()).coerceAtLeast(0L)
             if (stage >= 4) Row(

@@ -82,7 +82,7 @@ class PlayerChromeTest {
         }.get(15, TimeUnit.SECONDS)
         try {
             withContext(Dispatchers.Main) {
-                player.setMediaItems(sounds.map { it.item(app) })
+                player.setMediaItems(sounds.map { it.item(app) }, 0, 0L)
                 player.shuffleModeEnabled = true
                 player.repeatMode = Player.REPEAT_MODE_ALL
                 player.prepare()
@@ -114,6 +114,10 @@ class PlayerChromeTest {
                 node("NOW PLAYING")
                 node("Playback position")
                 SystemClock.sleep(400)
+                await("header reaches its resting position") {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+                    (bounds("NOW PLAYING")?.exactCenterY() ?: Float.MAX_VALUE) < 65 * density
+                }
                 val header = node("NOW PLAYING")
 
                 // A system-canceled gesture beyond the commit threshold must spring back.
@@ -124,6 +128,7 @@ class PlayerChromeTest {
                 pointer(MotionEvent.ACTION_MOVE, x, y + 140 * density, down)
                 if (ValueAnimator.areAnimatorsEnabled()) {
                     await("header follows the drag") {
+                        if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
                         (bounds("NOW PLAYING")?.exactCenterY() ?: y) > y + 60 * density
                     }
                 } else {
@@ -132,6 +137,7 @@ class PlayerChromeTest {
                 }
                 pointer(MotionEvent.ACTION_CANCEL, x, y + 140 * density, down)
                 await("canceled drag settles back") {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
                     (bounds("NOW PLAYING")?.exactCenterY() ?: Float.MAX_VALUE) < y + 6 * density
                 }
 
@@ -188,6 +194,38 @@ class PlayerChromeTest {
             assertTrue(onMain { player.currentPosition in 3900..4250 })
             pointer(MotionEvent.ACTION_UP, endX, sliderY, scrubDown)
             await("seek applied on release") { onMain { player.currentPosition in 29_000..37_000 } }
+
+            val held = onMain { player.currentPosition }
+            val fineDown = pointer(MotionEvent.ACTION_DOWN, startX, sliderY)
+            val middle = slider.exactCenterX()
+            for (step in 1..10) {
+                SystemClock.sleep(21)
+                pointer(MotionEvent.ACTION_MOVE, startX + (middle - startX) * step / 10, sliderY, fineDown)
+            }
+            await("normal scrub starts") {
+                (accessibilityNode("Playback position")?.rangeInfo?.current ?: 0f) in 19_000f..26_000f
+            }
+            val upY = sliderY - 64 * density
+            pointer(MotionEvent.ACTION_MOVE, middle, upY, fineDown)
+            // Cached accessibility nodes keep the position from before a move. Refresh until it settles.
+            var anchor = requireNotNull(accessibilityNode("Playback position")?.rangeInfo).current
+            await("the precise scrub settles") {
+                SystemClock.sleep(150)
+                if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+                val now = accessibilityNode("Playback position")?.rangeInfo?.current ?: -1f
+                (now == anchor).also { anchor = now }
+            }
+            pointer(MotionEvent.ACTION_MOVE, endX, upY, fineDown)
+            await("fine scrub moves one tenth as far") {
+                if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+                val value = accessibilityNode("Playback position")?.rangeInfo?.current ?: 0f
+                value - anchor in 850f..1200f
+            }
+            pointer(MotionEvent.ACTION_CANCEL, endX, upY, fineDown)
+            await("cancelling a scrub restores the paused position") {
+                val value = accessibilityNode("Playback position")?.rangeInfo?.current ?: 0f
+                kotlin.math.abs(value - held) < 250 && onMain { player.currentPosition == held }
+            }
 
             tap(node("Edit sound"))
             node("Preview selection")
@@ -331,6 +369,7 @@ class PlayerChromeTest {
             node("Search sounds")
 
             clickAction("Playlists")
+            reach(mix.name)
             clickAction(mix.name)
             clickAction("Add sounds")
             setText("Search library sounds", prefix)
@@ -373,20 +412,28 @@ class PlayerChromeTest {
             clickAction("Edit metadata")
             node("Description")
             clickAction("Cancel")
+            onMain {
+                player.pause()
+                player.shuffleModeEnabled = true
+            }
+            val originalOrder = onMain { player.queueOrder() }
             clickAction("Sound actions")
             clickAction("Play next")
             await("action sheet inserts a sound next") {
                 onMain {
                     val next = player.currentMediaItemIndex + 1
                     player.mediaItemCount == 4 && next in 1 until player.mediaItemCount &&
-                        player.getMediaItemAt(next).mediaId == beta.id
+                        player.nextMediaItemIndex == next && player.getMediaItemAt(next).mediaId == beta.id &&
+                        player.queueOrder().filter { it != next }.map { if (it > next) it - 1 else it } == originalOrder
                 }
             }
             clickAction("Sound actions")
             clickAction("Add to queue")
             await("action sheet appends to the queue") {
-                onMain { player.mediaItemCount == 5 && player.getMediaItemAt(4).mediaId == beta.id }
+                onMain { player.mediaItemCount == 5 && player.queueOrder().last() == 4 &&
+                    player.getMediaItemAt(4).mediaId == beta.id }
             }
+            onMain { player.shuffleModeEnabled = false }
 
             clickAction("Settings")
             clickAction("Appearance")
@@ -402,6 +449,7 @@ class PlayerChromeTest {
             node("Next")
             saveScreenshot("frosted")
             clickAction("Subtle")
+            scrollBackTo("Layout")
             clickAction("Layout")
             clickAction("Compact")
             kotlinx.coroutines.withTimeout(6000) {
@@ -792,6 +840,9 @@ class PlayerChromeTest {
             await("Shuffle next matches the displayed order") {
                 onMain { player.nextMediaItemIndex == order[1] }
             }
+            // LazyColumn can retain the previously visible row across a shuffle.
+            // The current window is first here, so reveal the start before checking the label.
+            scrollBackTo("UP NEXT")
             node("UP NEXT")
             onMain {
                 player.sendCustomCommand(
@@ -893,6 +944,7 @@ class PlayerChromeTest {
             clickAction("Library")
             node("Search sounds")
             clickTab("Playlists")
+            reach(mix.name)
             clickAction(mix.name)
             clickAction("Playlist options")
             clickAction("Choose cover")
@@ -1080,6 +1132,18 @@ class PlayerChromeTest {
 
     private fun saved() = runBlocking { app.settings.data.first() }
 
+    private fun scrollBackTo(label: String) {
+        val screen = app.resources.displayMetrics
+        val x = screen.widthPixels / 2
+        val y = screen.heightPixels / 3
+        repeat(4) {
+            if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            if (bounds(label) != null) return
+            drag(Rect(x, y, x + 1, y + 1), screen.heightPixels * .5f)
+            SystemClock.sleep(350)
+        }
+    }
+
     private fun reach(label: String): Rect {
         // Let the page finish opening before deciding that it needs a scroll.
         SystemClock.sleep(900)
@@ -1111,15 +1175,25 @@ class PlayerChromeTest {
         node("SONICOVE")
         clickTab("Settings")
         node("About Sonicove")
-        assertNull("The open page closes", bounds("Device storage"))
+        await("the open page closes") {
+            if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            bounds("Device storage") == null
+        }
     }
 
     private fun textKey(name: String) = androidx.datastore.preferences.core.stringPreferencesKey(name)
 
     /** On a black page, any card behind a row lights up the empty space after its title. */
     private fun assertNoCardBehind(label: String) {
-        val title = reach(label)
-        SystemClock.sleep(700)
+        var title = reach(label)
+        // A page that is still coasting would put the control below the title under the sample.
+        await("$label stops moving") {
+            SystemClock.sleep(350)
+            if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            val now = bounds(label)
+            (now == title).also { if (now != null) title = now }
+        }
+        SystemClock.sleep(350)
         val image = automation.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false)
         val x = title.right + (24 * density).toInt()
         val light = (title.top..title.bottom step 4).maxOf { y ->
@@ -1334,8 +1408,9 @@ class PlayerChromeTest {
             node("Back up library")
             node("Restore")
             back()
+            reach("About Sonicove")
             clickAction("About Sonicove")
-            node("Version 1.0.2")
+            node("Version 1.0.3")
             node("What’s new")
         } finally {
             app.settings.edit { if (before == null) it.remove(timer) else it[timer] = before }

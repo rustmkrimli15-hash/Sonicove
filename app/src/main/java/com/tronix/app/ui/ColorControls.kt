@@ -28,7 +28,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -37,30 +38,42 @@ import androidx.compose.ui.unit.sp
 internal fun ColorSwatches(options: List<Pair<String, Color>>, selected: Int, columns: Int = 5,
     enabled: Boolean = true, select: (Int) -> Unit) {
     val tick = rememberTick()
-    val strength by animateFloatAsState(if (enabled) 1f else .35f,
+    val strength by animateFloatAsState(if (enabled) 1f else .48f,
         if (LocalMotion.current) tween(180) else snap(), label = "Swatches")
-    Column(Modifier.fillMaxWidth().graphicsLayer { alpha = strength }.selectableGroup(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        options.withIndex().chunked(columns).forEach { row ->
-            Row(Modifier.fillMaxWidth()) {
-                row.forEach { (index, option) ->
-                    val active = index == selected
-                    Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                        .selectable(active, enabled, Role.RadioButton) { if (!active) tick(); select(index) }
-                        .padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.size(36.dp).background(option.second, CircleShape)
-                            .border(if (active) 2.dp else 1.dp, Color.White.copy(if (active) 1f else .22f), CircleShape),
-                            contentAlignment = Alignment.Center) {
-                            if (active) Icon(Icons.Rounded.Check, null, Modifier.size(18.dp),
-                                tint = if (option.second.luminance() > .3f) Color(0xFF17131F) else Color.White)
+    val measurer = rememberTextMeasurer()
+    val labelStyle = LocalTextStyle.current.copy(fontSize = 12.sp, lineHeight = 16.sp)
+    val labels = options.map { it.first }
+    val widest = remember(labels, measurer, labelStyle) {
+        labels.maxOf { measurer.measure(it, labelStyle.copy(fontWeight = FontWeight.SemiBold)).size.width }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val cellWidth = with(androidx.compose.ui.platform.LocalDensity.current) {
+            maxOf(48.dp, widest.toDp() + 8.dp)
+        }
+        val perRow = minOf(columns, (maxWidth / cellWidth).toInt().coerceAtLeast(1))
+        Column(Modifier.fillMaxWidth().graphicsLayer { alpha = strength }.selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            options.withIndex().chunked(perRow).forEach { row ->
+                Row(Modifier.fillMaxWidth()) {
+                    row.forEach { (index, option) ->
+                        val active = index == selected
+                        Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                            .selectable(active, enabled, Role.RadioButton) { if (!active) tick(); select(index) }
+                            .padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.size(36.dp).background(option.second, CircleShape)
+                                .border(if (active) 2.dp else 1.dp, Color.White.copy(if (active) 1f else .22f), CircleShape),
+                                contentAlignment = Alignment.Center) {
+                                if (active) Icon(Icons.Rounded.Check, null, Modifier.size(18.dp),
+                                    tint = if (option.second.luminance() > .3f) Color(0xFF17131F) else Color.White)
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(option.first, style = labelStyle, textAlign = TextAlign.Center,
+                                color = if (active) Color.White else Muted,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
                         }
-                        Spacer(Modifier.height(4.dp))
-                        Text(option.first, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            color = if (active) Color.White else Muted,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
                     }
+                    repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
                 }
-                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

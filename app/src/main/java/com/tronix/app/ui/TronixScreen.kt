@@ -55,6 +55,19 @@ import kotlinx.coroutines.flow.map
 internal val Context.settings by preferencesDataStore("preferences")
 
 @androidx.annotation.OptIn(UnstableApi::class)
+private fun MediaController.enqueueSounds(sounds: List<Sound>, context: Context, next: Boolean = false) {
+    if (sounds.isEmpty()) return
+    val items = sounds.map { it.item(context).toBundleIncludeLocalConfiguration() }
+    sendCustomCommand(
+        SessionCommand(Playback.COMMAND_ENQUEUE, Bundle.EMPTY),
+        Bundle().apply {
+            putBinder("items", androidx.media3.common.BundleListRetriever(items))
+            putBoolean("next", next)
+        },
+    )
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun TronixScreen(
     app: Tronix,
@@ -183,7 +196,7 @@ fun TronixScreen(
     }
     val animatedAccent = androidx.compose.animation.animateColorAsState(
         themeAccent,
-        if (motion) androidx.compose.animation.core.tween(510) else androidx.compose.animation.core.snap(),
+        if (motion) androidx.compose.animation.core.tween(450) else androidx.compose.animation.core.snap(),
         label = "Artwork accent",
     )
     val playing = remember(revision, player) { player != null && !Util.shouldShowPlayButton(player) }
@@ -405,11 +418,11 @@ fun TronixScreen(
     val bg = prefs.ground
     val companion = androidx.compose.animation.animateColorAsState(
         themeCompanion,
-        if (motion) tween(390) else androidx.compose.animation.core.snap(), label = "Secondary artwork color",
+        if (motion) tween(450) else androidx.compose.animation.core.snap(), label = "Secondary artwork color",
     )
     val detail = androidx.compose.animation.animateColorAsState(
         themeDetail,
-        if (motion) tween(390) else androidx.compose.animation.core.snap(), label = "Artwork detail",
+        if (motion) tween(450) else androidx.compose.animation.core.snap(), label = "Artwork detail",
     )
     var glassPreview by remember(prefs.transparency, page) { mutableStateOf<Float?>(null) }
     CompositionLocalProvider(
@@ -888,7 +901,7 @@ fun TronixScreen(
                                 sounds,
                                 current?.id,
                                 { s, l -> play(s, l) },
-                                { batch -> player?.addMediaItems(batch.map { it.item(app) }) },
+                                { batch -> player?.enqueueSounds(batch, app) },
                                 { batchIds = it; selection = null; dialog = "Add to playlist" },
                                 searching, query, { beginSearch(true) }, searching && inlineSearch, { query = it }, ::closeSearch,
                                 {
@@ -939,13 +952,8 @@ fun TronixScreen(
                     batchIds = emptyList()
                     when (action) {
                         "Play" -> play(s)
-                        "Play next" ->
-                            player?.addMediaItem(
-                                ((player.currentMediaItemIndex + 1)
-                                    .coerceIn(0, player.mediaItemCount)),
-                                s.item(app),
-                            )
-                        "Add to queue" -> player?.addMediaItem(s.item(app))
+                        "Play next" -> player?.enqueueSounds(listOf(s), app, next = true)
+                        "Add to queue" -> player?.enqueueSounds(listOf(s), app)
                         "Like",
                         "Unlike" -> scope.launch { dao.like(s.id) }
                         "Sound editor" -> {
@@ -1063,6 +1071,7 @@ fun TronixScreen(
                         val list = Playlist(UUID.randomUUID().toString(), name)
                         dao.add(list)
                         dao.appendToPlaylist(list.id, ids)
+                        snackbar.showSnackbar("Created " + list.name)
                     }
                 })
         }
@@ -1140,7 +1149,13 @@ fun TronixScreen(
                             dialog = ""
                             scope.launch {
                                 when (action) {
-                                    "New playlist" -> dao.add(Playlist(UUID.randomUUID().toString(), name.trim()))
+                                    "New playlist" -> {
+                                        val created = Playlist(UUID.randomUUID().toString(), name.trim())
+                                        dao.add(created)
+                                        if (routes.last() == "Playlists" && collection.isEmpty()) {
+                                            collection = created.id
+                                        }
+                                    }
                                     "Rename playlist" ->
                                         pl?.let { dao.update(it.copy(name = name.trim())) }
                                     "Delete playlist" -> {
